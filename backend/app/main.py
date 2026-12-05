@@ -568,7 +568,16 @@ def roster_detail(roster_id: str, version_id: str | None = None, db: Session = D
     query = select(RosterAssignment).where(RosterAssignment.roster_version_id == version.id).order_by(RosterAssignment.date)
     for assignment in db.scalars(query):
         link = db.get(BrandProcess, assignment.brand_process_id)
-        rows.append({**_dict(assignment), "employee": _dict(db.get(Employee, assignment.employee_id)), "brand": _dict(db.get(Brand, link.brand_id)), "process": _dict(db.get(Process, link.process_id)), "shift": _dict(db.get(Shift, assignment.shift_id))})
+        employee = db.get(Employee, assignment.employee_id)
+        pod = db.get(Pod, employee.pod_id) if employee and employee.pod_id else None
+        rows.append({
+            **_dict(assignment),
+            "employee": _dict(employee),
+            "pod": _dict(pod) if pod else None,
+            "brand": _dict(db.get(Brand, link.brand_id)),
+            "process": _dict(db.get(Process, link.process_id)),
+            "shift": _dict(db.get(Shift, assignment.shift_id)),
+        })
     return {**_dict(roster), "version": _dict(version), "assignments": rows}
 
 

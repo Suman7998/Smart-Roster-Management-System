@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import date, time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +10,19 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.database import Base, get_db
 from app.core.security import issue_local_token
 from app.main import app
-from app.models import Organization, UserProfile
+from app.models import (
+    Brand,
+    BrandProcess,
+    Employee,
+    Organization,
+    Pod,
+    Process,
+    Roster,
+    RosterAssignment,
+    RosterVersion,
+    Shift,
+    UserProfile,
+)
 
 
 @pytest.fixture
@@ -25,6 +38,7 @@ def api_client() -> Generator[tuple[TestClient, str], None, None]:
         session.add(user)
         session.commit()
         token = issue_local_token(user)
+    app.state.test_session_factory = session_factory
 
     def override_db():
         with session_factory() as session:
@@ -34,6 +48,7 @@ def api_client() -> Generator[tuple[TestClient, str], None, None]:
     with TestClient(app) as client:
         yield client, token
     app.dependency_overrides.clear()
+    del app.state.test_session_factory
     Base.metadata.drop_all(engine)
     engine.dispose()
 
@@ -56,6 +71,38 @@ def test_profile_route_resolves_signed_local_session(api_client):
     assert response.status_code == 200
     assert response.json()["email"] == "manager@example.test"
     assert "rosters:generate" in response.json()["permissions"]
+
+
+def test_roster_detail_includes_employee_pod_scope(api_client):
+    client, token = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        pod = Pod(organization_id=org.id, code="POD-API", name="API Pod")
+        db.add(pod)
+        db.flush()
+        employee = Employee(organization_id=org.id, employee_code="API-POD-1", full_name="Roster Employee", email="roster@example.test", pod_id=pod.id)
+        brand = Brand(organization_id=org.id, code="API-B", name="API Brand")
+        process = Process(organization_id=org.id, code="API-P", name="API Process")
+        shift = Shift(organization_id=org.id, code="API-S", name="API Shift", start_time=time(9), end_time=time(17))
+        db.add_all([employee, brand, process, shift])
+        db.flush()
+        relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+        roster = Roster(organization_id=org.id, name="API roster", year=2026, month=12, status="draft")
+        db.add_all([relation, roster])
+        db.flush()
+        version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        db.add(version)
+        db.flush()
+        db.add(RosterAssignment(roster_version_id=version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id))
+        roster_id, version_id = roster.id, version.id
+        db.commit()
+
+    response = client.get(
+        f"/api/rosters/{roster_id}?version_id={version_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["assignments"][0]["pod"]["name"] == "API Pod"
 
 
 def test_leave_and_comp_off_approval_update_availability(api_client):

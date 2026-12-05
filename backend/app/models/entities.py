@@ -46,7 +46,7 @@ class UserProfile(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="operations_manager", nullable=False)
-    employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", use_alter=True))
+    employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", use_alter=True), index=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -58,7 +58,7 @@ class Pod(Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
     code: Mapped[str] = mapped_column(String(24), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
-    lead_employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", use_alter=True))
+    lead_employee_id: Mapped[str | None] = mapped_column(ForeignKey("employees.id", use_alter=True), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
@@ -142,7 +142,7 @@ class BrandProcess(Base):
     process_id: Mapped[str] = mapped_column(ForeignKey("processes.id", ondelete="RESTRICT"), index=True)
     calendar_days: Mapped[list | None] = mapped_column(JSON)
     holiday_policy: Mapped[str | None] = mapped_column(String(32))
-    default_shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"))
+    default_shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
@@ -177,7 +177,7 @@ class CalendarRule(Base):
     is_open: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     min_staff: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_staff: Mapped[int | None] = mapped_column(Integer)
-    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"))
+    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
     approved: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
@@ -189,7 +189,7 @@ class CoverageRequirement(Base):
     date: Mapped[PythonDate | None] = mapped_column(Date, nullable=True)
     min_staff: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_staff: Mapped[int | None] = mapped_column(Integer)
-    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"))
+    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
 
 
 class PublicHoliday(Base):
@@ -211,7 +211,7 @@ class CalendarException(Base):
     date: Mapped[PythonDate] = mapped_column(Date, nullable=False, index=True)
     is_open: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     min_staff: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"))
+    shift_id: Mapped[str | None] = mapped_column(ForeignKey("shifts.id", ondelete="SET NULL"), index=True)
     approved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
@@ -236,7 +236,7 @@ class LeaveRequest(Base):
     end_date: Mapped[PythonDate] = mapped_column(Date, nullable=False)
     reason: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
-    approver_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
+    approver_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -250,7 +250,7 @@ class Roster(Base):
     year: Mapped[int] = mapped_column(Integer, nullable=False)
     month: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
-    created_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
@@ -287,7 +287,7 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
-    actor_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
     action: Mapped[str] = mapped_column(String(80), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
     entity_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
@@ -302,8 +302,8 @@ class RosterApproval(Base):
     roster_version_id: Mapped[str] = mapped_column(ForeignKey("roster_versions.id", ondelete="CASCADE"), index=True)
     stage: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
-    requested_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
-    decided_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
+    requested_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
     comment: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -329,6 +329,6 @@ class CompOffRequest(Base):
     requested_date: Mapped[PythonDate] = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
     valid_until: Mapped[PythonDate | None] = mapped_column(nullable=True)
-    approver_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"))
+    approver_id: Mapped[str | None] = mapped_column(ForeignKey("user_profiles.id", ondelete="SET NULL"), index=True)
     reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

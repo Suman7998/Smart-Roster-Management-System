@@ -1,6 +1,6 @@
 # Database design
 
-The schema uses UUID primary keys and PostgreSQL foreign keys. Organization rows own core resources. Employee/brand/process many-to-many assignments are normalized through `employee_assignments` and `brand_processes`. Roster assignments are versioned so publication history remains addressable.
+The schema uses UUID primary keys and PostgreSQL foreign keys. Organization rows own core resources. Employee/brand/process many-to-many assignments are normalized through `employee_assignments` and `brand_processes`. Roster assignments are versioned so publication history remains addressable. The initial Alembic migration adopts a complete pre-created SQL schema and fails closed if an existing schema is missing model tables.
 
 | Entity group | Tables |
 | --- | --- |
@@ -11,7 +11,7 @@ The schema uses UUID primary keys and PostgreSQL foreign keys. Organization rows
 | Roster lifecycle | `rosters`, `roster_versions`, `roster_assignments`, `roster_approvals` |
 | Governance | `audit_logs`, `notifications`, `organization.settings` |
 
-Indexes cover organization and status, pod membership, roster/version/date, employee and assignment references, and holiday/availability dates. Unique constraints prevent duplicate organization codes, repeated brand-process links, duplicate effective assignments, duplicate roster versions, and duplicate version assignments.
+Indexes cover organization and status, pod membership, roster/version/date, employee and assignment references, and holiday/availability dates, including all foreign keys flagged during the Supabase advisor review. Unique constraints prevent duplicate organization codes, repeated brand-process links, duplicate effective assignments, duplicate roster versions, and duplicate version assignments.
 
 ## Migration and seed
 

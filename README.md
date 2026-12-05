@@ -4,9 +4,9 @@ DataStraw Smart Roster is a full-stack workforce planning system for multi-brand
 
 ## Current project state
 
-The application includes FastAPI endpoints, SQLAlchemy 2 models and Alembic migration, PostgreSQL and Python demo seeds, a CP-SAT scheduling service, independent validation, Supabase JWT verification, local demo login, and responsive React pages backed by API calls. TypeScript checking, lint, the frontend unit test and production bundle, Python compilation, seven backend unit/API/seed tests, and a Playwright smoke flow pass in this workspace.
+The application includes FastAPI endpoints, SQLAlchemy 2 models and Alembic migration, PostgreSQL and Python demo seeds, a CP-SAT scheduling service, independent validation, Supabase JWT verification, local demo login, and responsive React pages backed by API calls. TypeScript checking, lint, the frontend unit test and production bundle, Python compilation, eight backend unit/API/seed tests, and a Playwright smoke flow pass in this workspace.
 
-The source is committed and pushed to [GitHub](https://github.com/Suman7998/Smart-Roster-Management-System). A production Supabase project has not been selected, and no app-specific Vercel or Render service has been created. Backend unit/API tests and the Playwright login/dashboard/directory/comp-off flow pass against isolated SQLite. PostgreSQL migration and SQL seed execution, Supabase authentication, actual CP-SAT solving, PostgreSQL-backed browser tests, and public deployment remain unverified. Windows application control blocks the native OR-Tools runtime. See [docs/testing.md](docs/testing.md) and [docs/deployment.md](docs/deployment.md) for exact verification state and remaining setup.
+The source is pushed to [GitHub](https://github.com/Suman7998/Smart-Roster-Management-System). A dedicated Supabase project is active at `https://kmbzujdhxmvwugoyaklx.supabase.co`; its schema, RLS policies, Auth token-hook function, FK indexes, and fictional demo seed are applied. Supabase security checks are clear. The API and frontend are not deployed yet, and production sign-in is not verified with a provisioned user. Backend tests pass against isolated SQLite. A live CP-SAT solve, PostgreSQL-backed API/browser checks, and public deployment remain unverified. Windows application control blocks the native OR-Tools runtime. See [docs/testing.md](docs/testing.md) and [docs/deployment.md](docs/deployment.md) for exact verification state and remaining setup.
 
 ## Features
 
@@ -64,7 +64,7 @@ The local API uses PostgreSQL; it does not fall back to SQLite. The browser uses
 
 Set the API environment variables `DATABASE_URL`, `APP_ENV=production`, `AUTH_MODE=supabase`, `SUPABASE_URL`, `FRONTEND_ORIGINS`, and a high-entropy `SECRET_KEY`. Use the Supabase JWT signing keys/JWKS endpoint for asymmetric tokens. Keep the database credential and any Supabase secret keys on the API host. In Vercel set `VITE_API_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`.
 
-After the Supabase project is created, apply the migration and [RLS policies](database/rls.sql), install an organization claim hook for trusted user tokens, create organization user profiles, seed the database, and verify auth, API, optimizer, and exports. See [docs/deployment.md](docs/deployment.md).
+The dedicated Supabase project already has the schema, [RLS policies](database/rls.sql), trusted organization-claim hook function, FK indexes, and fictional demo seed. Select the hook in Supabase Auth settings, create a production user profile, and verify auth, API, optimizer, and exports after deployment. See [docs/deployment.md](docs/deployment.md).
 
 ## API
 
@@ -111,7 +111,7 @@ The validator re-queries database records and checks persisted assignments indep
 5. **How are conflicting requirements or shortages handled?** The solver distinguishes infeasible and time-limited results. The draft validator names the missing coverage and available recommendations. Approval and publication reject unresolved mandatory findings.
 6. **Which parts are automated and which stay human-controlled?** Scheduling, coverage checks and workload calculations are automated. Managers review backups and edits; pod leads and operations managers approve; publication remains an explicit action.
 7. **What would change at twice the size?** Move generation to a durable job queue and worker, add partitioning/periodic retention for roster records, use indexed bulk candidate loading, cache configuration snapshots, and run optimization by independent pod or brand components where no cross-resource constraints exist.
-8. **What would be improved with one more week?** Expand PostgreSQL-backed regression tests, finish calendar/shift CRUD and roster views, add incremental reoptimization and recommendation assignment flow, harden RLS claim provisioning, and run a production deployment rehearsal with the actual Supabase project.
+8. **What would be improved with one more week?** Expand PostgreSQL-backed regression tests, finish calendar/shift CRUD and roster views, add incremental reoptimization and recommendation assignment flow, and run a production deployment rehearsal with the actual Supabase project.
 
 ## Assumptions and current limitations
 
@@ -119,8 +119,8 @@ The validator re-queries database records and checks persisted assignments indep
 - A coverage rule without an explicit shift uses the brand-process default shift. One binary assignment covers one process requirement at a time.
 - A roster task runs synchronously with a configurable solver time limit. A durable background worker and progress polling are not installed yet.
 - The UI covers the primary workflows. Full edit/deactivate screens for all directories, calendar and coverage-policy configuration pages, incremental reoptimization, and pod/brand/process-specific roster calendar views remain incomplete.
-- Local demo authentication uses hashed passwords and signed development tokens. Production sign-in uses Supabase Auth; no Supabase project is connected in this workspace.
-- `database/rls.sql` expects a trusted `organization_id` claim. The project-specific Auth hook and production profile creation process must be configured with the actual Supabase project.
+- Local demo authentication uses hashed passwords and signed development tokens. Production sign-in is configured to use Supabase Auth, but no production user profile has been provisioned and sign-in has not been tested.
+- `database/rls.sql` expects a trusted `organization_id` claim. The project-specific Auth hook function and RLS grants are installed; it still must be selected in Auth settings, and a production profile must be provisioned.
 - No public application URL exists yet. The GitHub repository and local screenshots are available; the submission email keeps a LinkedIn placeholder rather than inventing a profile URL. Deployment values are intentionally blank rather than fabricated.
 
 ## Documentation

@@ -2,7 +2,9 @@ services:
   - type: web
     name: smart-roster-api
     runtime: python
-    plan: starter
+    plan: free
+    region: singapore
+    rootDir: backend
     buildCommand: pip install -r requirements.txt && alembic upgrade head
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -18,8 +20,6 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_JWT_SECRET
-        sync: false
+        value: https://kmbzujdhxmvwugoyaklx.supabase.co
       - key: FRONTEND_ORIGINS
         sync: false

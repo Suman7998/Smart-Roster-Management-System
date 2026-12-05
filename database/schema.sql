@@ -410,5 +410,18 @@ CREATE INDEX IF NOT EXISTS ix_roster_assignments_brand_process_id ON roster_assi
 
 CREATE INDEX IF NOT EXISTS ix_roster_assignments_employee_id ON roster_assignments (employee_id);
 
+CREATE INDEX IF NOT EXISTS ix_audit_logs_actor_id ON audit_logs (actor_id);
+CREATE INDEX IF NOT EXISTS ix_brand_processes_default_shift_id ON brand_processes (default_shift_id);
+CREATE INDEX IF NOT EXISTS ix_comp_off_requests_approver_id ON comp_off_requests (approver_id);
+CREATE INDEX IF NOT EXISTS ix_coverage_requirement_exceptions_shift_id ON coverage_requirement_exceptions (shift_id);
+CREATE INDEX IF NOT EXISTS ix_coverage_requirements_shift_id ON coverage_requirements (shift_id);
+CREATE INDEX IF NOT EXISTS ix_leave_requests_approver_id ON leave_requests (approver_id);
+CREATE INDEX IF NOT EXISTS ix_operating_calendar_rules_shift_id ON operating_calendar_rules (shift_id);
+CREATE INDEX IF NOT EXISTS ix_pods_lead_employee_id ON pods (lead_employee_id);
+CREATE INDEX IF NOT EXISTS ix_roster_approvals_decided_by ON roster_approvals (decided_by);
+CREATE INDEX IF NOT EXISTS ix_roster_approvals_requested_by ON roster_approvals (requested_by);
+CREATE INDEX IF NOT EXISTS ix_rosters_created_by ON rosters (created_by);
+CREATE INDEX IF NOT EXISTS ix_user_profiles_employee_id ON user_profiles (employee_id);
+
 COMMIT;
 
