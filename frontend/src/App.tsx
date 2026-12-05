@@ -1,0 +1,310 @@
+import { useState } from 'react'
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Activity, ArrowUpRight, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, ClipboardList, Clock3, Command, Download, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Users, X } from 'lucide-react'
+import { api, getToken, post, useSupabase } from './api'
+import { useAuth } from './auth'
+
+type Dashboard = { employees: number; brands: number; processes: number; pods: number; pending_leaves: number; latest_roster: { id: string; version_id: string; status: string; validation: { critical_count: number } } | null }
+type Item = Record<string, unknown> & { id: string }
+type LinkedEmployee = { full_name: string; employee_code?: string }
+type LinkedEntity = { name: string }
+type AssignmentRecord = { id: string; employee?: LinkedEmployee; brand?: LinkedEntity; process?: LinkedEntity; allocation_percent: number; effective_start: string }
+type BrandProcessRecord = { id: string; brand?: LinkedEntity; process?: LinkedEntity }
+type NotificationRecord = { id: string; title: string; message: string; created_at: string; read_at: string | null }
+type RosterAssignmentRecord = { id: string; employee_id: string; brand_process_id: string; shift_id: string; date: string; employee?: LinkedEmployee; brand?: LinkedEntity; process?: LinkedEntity; shift?: LinkedEntity }
+type RosterRecord = { id: string; name: string; year: number; month: number; status: string }
+type LeaveRecord = { id: string; employee_id: string; leave_type: string; start_date: string; end_date: string; reason: string; status: string }
+type CompOffRecord = { id: string; employee_id: string; earned_date: string; requested_date: string; reason: string; status: string }
+type AvailabilityRecord = { id: string; employee_id: string; date: string; status: string; reason: string; mandatory: boolean }
+type HolidayRecord = { id: string; name: string; date: string; region: string; applies_to: string[] }
+type ShiftRecord = { id: string; name: string }
+type RosterData = { id: string; year: number; month: number; status: string; version: { id: string; version_number: number; solver_status: string; validation: { valid: boolean; critical_count: number; conflicts: Array<Record<string, unknown>> } }; assignments: RosterAssignmentRecord[] }
+
+const links = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
+  { to: '/employees', label: 'Employees', icon: Users, group: 'Workspace' },
+  { to: '/pods', label: 'Pods', icon: Command, group: 'Workspace' },
+  { to: '/brands', label: 'Brands', icon: Activity, group: 'Configuration' },
+  { to: '/processes', label: 'Processes', icon: ClipboardList, group: 'Configuration' },
+  { to: '/assignments', label: 'Assignments', icon: Settings2, group: 'Configuration' },
+  { to: '/rosters', label: 'Roster planner', icon: CalendarDays, group: 'Planning' },
+  { to: '/leave', label: 'Leave requests', icon: Clock3, group: 'Planning' },
+  { to: '/comp-offs', label: 'Comp-off requests', icon: Clock3, group: 'Planning' },
+  { to: '/availability', label: 'Availability', icon: CheckCircle2, group: 'Planning' },
+  { to: '/holidays', label: 'Holiday calendar', icon: CalendarDays, group: 'Planning' },
+  { to: '/reports', label: 'Reports', icon: Activity, group: 'Insights' },
+]
+
+function Protected({ children }: { children: React.ReactNode }) {
+  const { user, ready } = useAuth()
+  if (!ready) return <div className="boot-screen"><div className="brand-mark">S</div><span>Opening your workspace…</span></div>
+  return user ? <>{children}</> : <Navigate to="/login" replace />
+}
+
+function Login() {
+  const { user, signIn, resetPassword, error } = useAuth()
+  const localDemo = !useSupabase()
+  const nav = useNavigate()
+  const [email, setEmail] = useState('manager@example.test')
+  const [password, setPassword] = useState('RosterDemo2026!')
+  const [busy, setBusy] = useState(false)
+  const [recover, setRecover] = useState(false)
+  const [notice, setNotice] = useState('')
+  if (user) return <Navigate to="/" replace />
+  const submit = async (event: React.FormEvent) => { event.preventDefault(); setBusy(true); setNotice(''); try { if (recover) { await resetPassword(email); setNotice('If the account exists, a password reset email is on its way.'); setRecover(false) } else { await signIn(email, password); nav('/') } } catch { /* shown inline */ } finally { setBusy(false) } }
+  return <main className="login-shell">
+    <div className="login-art"><div className="login-art-top"><div className="brand-mark">S</div><span>DataStraw <b>Operations</b></span></div><div className="art-copy"><div className="eyebrow light">WORKFORCE PLANNING, IN SYNC</div><h1>Every shift.<br />Every team.<br /><em>In rhythm.</em></h1><p>Make staffing decisions with a clear view of coverage, capacity and what changes next.</p></div><div className="art-calendar"><div className="art-cal-head"><span>DECEMBER 2026</span><span className="green-dot">● &nbsp; PLANNING LIVE</span></div><div className="art-days">{['M','T','W','T','F','S','S'].map((x, i) => <span key={i}>{x}</span>)}</div><div className="art-grid">{Array.from({ length: 35 }, (_, i) => <div key={i} className={`${i % 6 === 2 ? 'cal-on' : ''} ${i === 18 ? 'cal-today' : ''}`}>{i < 1 || i > 31 ? '' : i}</div>)}</div><div className="art-legend"><span><i className="legend-dot green" /> Fully covered</span><span><i className="legend-dot amber" /> Review needed</span></div></div><div className="login-foot">SMART ROSTER MANAGEMENT <span>•</span> DESIGNED FOR OPERATIONS</div></div>
+    <div className="login-main"><div className="login-form-wrap"><div className="mobile-brand"><div className="brand-mark">S</div><b>DataStraw Operations</b></div><div className="eyebrow">YOUR OPERATIONS DESK</div><h2>{recover ? 'Reset your password' : 'Welcome back'}</h2><p className="muted">{recover ? 'We’ll send a secure reset link to your email.' : 'Sign in to view your teams and roster.'}</p><form onSubmit={submit} className="form-stack"><label>Email address<input type="email" value={email} autoComplete="username" onChange={e => setEmail(e.target.value)} required /></label>{!recover && <label>Password<div className="input-action"><input type="password" value={password} autoComplete="current-password" onChange={e => setPassword(e.target.value)} required /><button type="button" className="text-button" onClick={() => { setRecover(true); setNotice('') }}>Forgot?</button></div></label>}{error && <div className="error-banner">{error}</div>}{notice && <div className="success-banner">{notice}</div>}<button className="btn btn-primary btn-wide" disabled={busy}>{busy ? 'Please wait…' : recover ? 'Send reset link' : 'Sign in'} <ArrowUpRight size={16} /></button>{recover && <button className="text-button-inline" type="button" onClick={() => setRecover(false)}>Back to sign in</button>}</form><div className="login-security"><ShieldCheck size={16} /> Secure access for your operations team</div>{localDemo && <div className="login-demo"><b>Local demo account</b><span>manager@example.test</span><span>RosterDemo2026!</span></div>}</div><div className="login-copyright">© 2026 DataStraw Operations · Privacy · Help</div></div>
+  </main>
+}
+
+function Shell() {
+  const { user, signOut } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [mobileNav, setMobileNav] = useState(false)
+  const [showNotifications, setShowNotifications] = useState(false)
+  const health = useQuery({ queryKey: ['health'], queryFn: async () => { const base = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/api$/, ''); const response = await fetch(`${base}/health`); if (!response.ok) throw new Error('Health check failed'); return response.json() as Promise<{ status: string; database: string }> } })
+  const title = links.find(x => x.to === location.pathname)?.label ?? 'Workspace'
+  const groups = [...new Set(links.map(x => x.group))]
+  return <div className="app-shell">
+    {mobileNav && <button className="scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+    <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
+      <div className="sidebar-brand"><div className="brand-mark">S</div><div><b>DataStraw</b><small>ROSTER OPERATIONS</small></div><button className="icon-button sidebar-close" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
+      <div className="org-switch"><div className="org-avatar">DS</div><div className="org-copy"><b>DataStraw Demo</b><small>Operations workspace</small></div><ChevronDown size={15} /></div>
+      <nav className="nav-list">{groups.map(group => <div className="nav-group" key={group}><div className="nav-caption">{group}</div>{links.filter(x => x.group === group).map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === '/'} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'nav-link-active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{label}</span></NavLink>)}</div>)}</nav>
+      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><CircleHelp size={17} /></div><b>Need a hand?</b><p>Review solver rules and coverage issues in the roster planner.</p><a href="/rosters">Open planner <ArrowUpRight size={13} /></a></div><button className="profile-card" onClick={() => void signOut()}><div className="profile-avatar">{user?.full_name?.split(' ').map(x => x[0]).join('').slice(0, 2) || 'DS'}</div><span><b>{user?.full_name || 'Team member'}</b><small>{user?.role?.replaceAll('_', ' ')}</small></span><LogOut size={16} /></button></div>
+    </aside>
+    <div className="main-column"><header className="topbar"><div className="title-side"><button className="icon-button menu-trigger" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumb">DataStraw <span>/</span> <b>{title}</b></div></div><div className="top-actions"><button className="search-shortcut" onClick={() => { navigate('/employees'); window.setTimeout(() => document.querySelector<HTMLInputElement>('[data-global-search]')?.focus(), 80) }}><Search size={15} /><span>Quick search</span><kbd>⌘ K</kbd></button><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setShowNotifications(x => !x)}><Bell size={17} /></button>{showNotifications && <NotificationMenu close={() => setShowNotifications(false)} />}<div className="top-divider" /><div className="top-user"><div className={`status-pip ${health.data?.database === 'connected' ? '' : 'status-pip-off'}`} /><span>{health.data?.database === 'connected' ? 'Database connected' : 'API unavailable'}</span></div></div></header><main className="page-content"><Routes><Route path="/" element={<DashboardPage />} /><Route path="/employees" element={<EntityPage kind="employees" />} /><Route path="/pods" element={<EntityPage kind="pods" />} /><Route path="/brands" element={<EntityPage kind="brands" />} /><Route path="/processes" element={<EntityPage kind="processes" />} /><Route path="/assignments" element={<AssignmentsPage />} /><Route path="/rosters" element={<RosterPage />} /><Route path="/leave" element={<LeavePage />} /><Route path="/comp-offs" element={<CompOffPage />} /><Route path="/availability" element={<AvailabilityPage />} /><Route path="/holidays" element={<HolidayPage />} /><Route path="/reports" element={<ReportsPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></main></div>
+  </div>
+}
+
+function PageHeading({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode }) {
+  return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>
+}
+
+function NotificationMenu({ close }: { close: () => void }) {
+  const client = useQueryClient()
+  const { data, isLoading } = useQuery({ queryKey: ['notifications'], queryFn: () => api<NotificationRecord[]>('/notifications') })
+  const markRead = async (id: string) => { await post(`/notifications/${id}/read`, {}); await client.invalidateQueries({ queryKey: ['notifications'] }) }
+  return <div className="notification-menu"><div className="notification-menu-head"><b>Notifications</b><button className="icon-button" onClick={close}><X size={14} /></button></div>{isLoading ? <div className="empty-inline">Loading…</div> : data?.length ? data.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => void markRead(item.id)}><span className="notification-kind"><Bell size={13} /></span><span><b>{item.title}</b><small>{item.message}</small><time>{new Date(item.created_at).toLocaleString()}</time></span></button>) : <div className="empty-inline">No notifications yet.</div>}</div>
+}
+
+function DashboardPage() {
+  const { data, isLoading, error } = useQuery({ queryKey: ['dashboard'], queryFn: () => api<Dashboard>('/dashboard') })
+  const { data: brands } = useQuery({ queryKey: ['brands'], queryFn: () => api<Item[]>('/brands') })
+  const { data: workload } = useQuery({ queryKey: ['workload'], queryFn: () => api<Array<{ employee: string; hours: number }>>(`/reports/workload?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`) })
+  const chartData = (workload || []).slice(0, 7).map(x => ({ name: x.employee.split(' ')[0], hours: x.hours }))
+  return <>
+    <PageHeading eyebrow={new Date().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase()} title="Good morning, team" subtitle="Here’s the pulse of your operations today." action={<a className="btn btn-primary" href="/rosters"><Plus size={16} /> Build a roster</a>} />
+    {error && <div className="error-banner">Could not reach the operations API. Start the backend and check its database connection.</div>}
+    <div className="welcome-strip"><div className="welcome-icon"><Activity size={21} /></div><div><b>Your planning workspace is ready</b><span>Employee capacity, brand coverage and monthly schedules in one clear view.</span></div><a href="/rosters">Open roster planner <ArrowUpRight size={15} /></a></div>
+    <section className="metric-grid">
+      <Metric label="Active employees" value={data?.employees ?? '—'} detail="Across all operational pods" icon={<Users size={18} />} tone="lavender" />
+      <Metric label="Active brands" value={data?.brands ?? '—'} detail={`${data?.processes ?? 0} configured processes`} icon={<Activity size={18} />} tone="peach" />
+      <Metric label="Operational pods" value={data?.pods ?? '—'} detail="Team structure and ownership" icon={<Command size={18} />} tone="mint" />
+      <Metric label="Leave requests" value={data?.pending_leaves ?? '—'} detail="Waiting for a decision" icon={<Clock3 size={18} />} tone="butter" />
+    </section>
+    <section className="dashboard-grid"><div className="card coverage-card"><div className="card-head"><div><div className="eyebrow">SCHEDULE HEALTH</div><h3>Coverage overview</h3></div><span className="period-chip">This month <ChevronDown size={13} /></span></div><div className="coverage-main"><div className="coverage-ring"><div className="ring-value">{data?.latest_roster ? (data.latest_roster.validation.critical_count ? 'Review' : 'Ready') : '—'}<small>{data?.latest_roster?.status ?? 'No roster yet'}</small></div></div><div className="coverage-legend"><div><i className="legend-dot green" /><span>Latest solver run</span><b>{data?.latest_roster?.status ?? 'Not generated'}</b></div><div><i className="legend-dot amber" /><span>Critical gaps</span><b>{data?.latest_roster?.validation.critical_count ?? '—'}</b></div><div><i className="legend-dot purple" /><span>Brands in scope</span><b>{data?.brands ?? '—'}</b></div></div></div><div className="coverage-footer"><span>Independent validation runs after every generation.</span><a href="/rosters">Review roster <ArrowUpRight size={14} /></a></div></div>
+      <div className="card workload-card"><div className="card-head"><div><div className="eyebrow">TEAM CAPACITY</div><h3>Workload distribution</h3></div><span className="chart-units">Hours / month</span></div>{chartData.length ? <MiniBars rows={chartData} /> : <div className="empty-chart"><div className="empty-chart-icon"><Activity size={20} /></div><b>{isLoading ? 'Loading team data…' : 'No roster data to chart'}</b><span>Generate a monthly roster to see assigned work.</span><a href="/rosters">Plan this month <ArrowUpRight size={14} /></a></div>}<div className="chart-legend"><i className="chart-legend-swatch" /> Scheduled hours <span>From saved roster assignments</span></div></div></section>
+    <section className="bottom-grid"><div className="card table-card"><div className="card-head"><div><div className="eyebrow">BRAND PORTFOLIO</div><h3>Brands at a glance</h3></div><a className="text-link" href="/brands">View all <ArrowUpRight size={14} /></a></div><div className="mini-brand-list">{(brands || []).slice(0, 5).map((brand, i) => <div className="mini-brand-row" key={brand.id}><div className={`brand-dot brand-dot-${i % 5}`}>{String(brand.name || '?').slice(0, 1)}</div><div className="mini-brand-name"><b>{String(brand.name)}</b><small>{String(brand.code)}</small></div><span className={`status-tag ${brand.active ? 'tag-green' : 'tag-grey'}`}>{brand.active ? 'Active' : 'Inactive'}</span></div>)}{!brands?.length && <div className="empty-inline">Brand records will appear here after setup.</div>}</div></div>
+      <div className="card attention-card"><div className="card-head"><div><div className="eyebrow">NEXT STEPS</div><h3>Keep plans on track</h3></div><span className="tiny-badge">{data?.pending_leaves ?? 0}</span></div><div className="attention-list"><a href="/leave" className="attention-row"><div className="attention-icon attention-amber"><Clock3 size={17} /></div><span><b>Review leave requests</b><small>Keep availability up to date</small></span><ArrowUpRight size={15} /></a><a href="/rosters" className="attention-row"><div className="attention-icon attention-green"><CalendarDays size={17} /></div><span><b>Plan the month ahead</b><small>Generate and validate coverage</small></span><ArrowUpRight size={15} /></a><a href="/assignments" className="attention-row"><div className="attention-icon attention-purple"><Settings2 size={17} /></div><span><b>Check resource allocation</b><small>Review process eligibility</small></span><ArrowUpRight size={15} /></a></div></div></section>
+    <div className="page-footer"><span>Data is refreshed from the roster API.</span><span>Smart Roster Management <i>·</i> DataStraw</span></div>
+  </>
+}
+
+function Metric({ label, value, detail, icon, tone }: { label: string; value: React.ReactNode; detail: string; icon: React.ReactNode; tone: string }) {
+  return <div className="metric-card"><div className={`metric-icon ${tone}`}>{icon}</div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-detail">{detail}</div><div className="metric-trend"><span>↗</span> Live from database</div></div>
+}
+
+function MiniBars({ rows }: { rows: Array<{ name: string; hours: number }> }) {
+  const max = Math.max(1, ...rows.map(x => x.hours))
+  return <div className="mini-bars">{rows.map((row, index) => <div className="mini-bar-col" key={row.name}><div className="bar-track"><div className={`bar-fill ${index === 1 ? 'bar-fill-highlight' : ''}`} style={{ height: `${Math.max(5, row.hours / max * 100)}%` }} title={`${row.hours} hours`} /></div><small>{row.name}</small></div>)}</div>
+}
+
+type Kind = 'employees' | 'pods' | 'brands' | 'processes'
+const meta: Record<Kind, { title: string; subtitle: string; path: string; columns: string[]; fields: Array<{ name: string; label: string; type?: string; placeholder?: string; defaultValue?: string }> }> = {
+  employees: { title: 'Employees', subtitle: 'People, skills and capacity across your operation.', path: '/employees', columns: ['employee_code', 'full_name', 'email', 'job_title', 'status'], fields: [{ name: 'employee_code', label: 'Employee ID', placeholder: 'DS-037' }, { name: 'full_name', label: 'Full name', placeholder: 'Alex Morgan' }, { name: 'email', label: 'Email', type: 'email', placeholder: 'alex@example.test' }, { name: 'job_title', label: 'Job title', placeholder: 'Operations Associate' }] },
+  pods: { title: 'Pods', subtitle: 'Organize employees into accountable operating teams.', path: '/pods', columns: ['code', 'name', 'employee_count'], fields: [{ name: 'code', label: 'Pod code', placeholder: 'POD-05' }, { name: 'name', label: 'Pod name', placeholder: 'Returns Operations' }] },
+  brands: { title: 'Brands', subtitle: 'Configure clients, operating days and holiday behavior.', path: '/brands', columns: ['code', 'name', 'timezone', 'holiday_policy', 'active'], fields: [{ name: 'code', label: 'Brand code', placeholder: 'BRAND' }, { name: 'name', label: 'Brand name', placeholder: 'Example Co' }, { name: 'timezone', label: 'Time zone', placeholder: 'Asia/Kolkata', defaultValue: 'Asia/Kolkata' }] },
+  processes: { title: 'Processes', subtitle: 'Configure capabilities and the skills each process needs.', path: '/processes', columns: ['code', 'name', 'description', 'active'], fields: [{ name: 'code', label: 'Process code', placeholder: 'RET' }, { name: 'name', label: 'Process name', placeholder: 'Retention' }, { name: 'description', label: 'Description', placeholder: 'Customer retention operations' }, { name: 'required_skills', label: 'Required skills (comma separated)', placeholder: 'retention, customer-support' }] },
+}
+
+function EntityPage({ kind }: { kind: Kind }) {
+  const config = meta[kind]
+  const columns = config.columns.filter(column => column !== 'status' && column !== 'active')
+  const queryClient = useQueryClient()
+  const [search, setSearch] = useState('')
+  const [showForm, setShowForm] = useState(false)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const url = kind === 'employees' ? `${config.path}?search=${encodeURIComponent(search)}&limit=100` : config.path
+  const { data, isLoading, error } = useQuery({ queryKey: [kind, search], queryFn: async () => {
+    const result = await api<Item[] | { items: Item[] }>(kind === 'employees' ? url : config.path)
+    return Array.isArray(result) ? result : result.items
+  } })
+  const items = data || []
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const body: Record<string, unknown> = { ...values }
+    if (kind === 'employees') { body.max_weekly_hours = 40; body.min_rest_hours = 11; body.weekly_off_days = [5, 6]; body.preferred_off_days = []; body.skills = [] }
+    if (kind === 'brands') { body.calendar_days = [0, 1, 2, 3, 4]; body.holiday_policy = 'closed' }
+    if (kind === 'processes') { body.required_skills = String(body.required_skills || '').split(',').map(x => x.trim()).filter(Boolean) }
+    await post(config.path, body)
+    setValues({}); setShowForm(false)
+    await queryClient.invalidateQueries({ queryKey: [kind] })
+    await queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+  }
+  return <>
+    <PageHeading eyebrow="OPERATIONS DIRECTORY" title={config.title} subtitle={config.subtitle} action={<button className="btn btn-primary" onClick={() => setShowForm(!showForm)}><Plus size={16} /> Add {kind === 'employees' ? 'employee' : kind === 'processes' ? 'process' : kind.slice(0, -1)}</button>} />
+    {showForm && <div className="card create-card"><div className="card-head"><div><div className="eyebrow">NEW RECORD</div><h3>Add {kind === 'employees' ? 'employee' : kind === 'processes' ? 'process' : kind.slice(0, -1)}</h3></div><button className="icon-button" onClick={() => setShowForm(false)}><X size={17} /></button></div><form className="record-form" onSubmit={save}>{config.fields.map(field => <label key={field.name}>{field.label}<input type={field.type || 'text'} value={values[field.name] ?? field.defaultValue ?? ''} placeholder={field.placeholder} onChange={e => setValues(v => ({ ...v, [field.name]: e.target.value }))} required={field.name !== 'description'} /></label>)}<div className="form-actions"><button className="btn btn-secondary" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="btn btn-primary">Save record</button></div></form></div>}
+     <div className="card directory-card"><div className="directory-tools"><div><b>{items.length} {kind === 'employees' ? 'employees' : kind}</b><span>Live records in your organization</span></div><div className="tool-actions">{kind === 'employees' && <div className="table-search"><Search size={15} /><input data-global-search placeholder="Search name, ID or email" value={search} onChange={e => setSearch(e.target.value)} /></div>}<button className="btn btn-outline" onClick={() => void queryClient.invalidateQueries({ queryKey: [kind] })}><Activity size={15} /> Refresh</button></div></div>{error && <div className="error-banner">{error.message}</div>}{isLoading ? <div className="loading-row">Loading records…</div> : items.length ? <div className="table-scroll"><table className="data-table"><thead><tr>{columns.map(c => <th key={c}>{c.replaceAll('_', ' ')}</th>)}<th>Status</th></tr></thead><tbody>{items.map(item => <tr key={item.id}><td><span className="row-primary">{String(item[config.columns[0]] ?? '—')}</span></td>{columns.slice(1).map(col => <td key={col}>{Array.isArray(item[col]) ? (item[col] as unknown[]).join(', ') : String(item[col] ?? '—')}</td>)}<td><span className={`status-tag ${(item.active === false || item.status === 'inactive') ? 'tag-grey' : 'tag-green'}`}>{(item.active === false || item.status === 'inactive') ? 'Inactive' : 'Active'}</span></td></tr>)}</tbody></table></div> : <div className="empty-state"><div className="empty-chart-icon"><Users size={20} /></div><b>No {kind} found</b><span>Add a record to begin configuring your operation.</span></div>}</div>
+  </>
+}
+
+function AssignmentsPage() {
+  const qc = useQueryClient()
+  const { data: assignments } = useQuery({ queryKey: ['assignments'], queryFn: () => api<AssignmentRecord[]>('/assignments') })
+  const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
+  const { data: relations } = useQuery({ queryKey: ['bp'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
+  const [form, setForm] = useState({ employee_id: '', brand_process_id: '', allocation_percent: '100' })
+  const [error, setError] = useState('')
+  const save = async (e: React.FormEvent) => { e.preventDefault(); setError(''); try { await post('/assignments', { ...form, allocation_percent: Number(form.allocation_percent), effective_start: new Date().toISOString().slice(0, 10) }); await qc.invalidateQueries({ queryKey: ['assignments'] }); setForm({ employee_id: '', brand_process_id: '', allocation_percent: '100' }) } catch (x) { setError((x as Error).message) } }
+   return <><PageHeading eyebrow="RESOURCE ALLOCATION" title="Assignments" subtitle="Connect qualified employees to the brands and processes they support." /><div className="card create-card"><div className="card-head"><div><div className="eyebrow">NEW ALLOCATION</div><h3>Assign a resource</h3></div><span className="helper-note">Total allocation per person is capped at 100%</span></div><form className="record-form" onSubmit={save}><label>Employee<select required value={form.employee_id} onChange={e => setForm(x => ({ ...x, employee_id: e.target.value }))}><option value="">Choose employee</option>{employees?.items.map(x => <option key={x.id} value={x.id}>{String(x.full_name)} · {String(x.employee_code)}</option>)}</select></label><label>Brand · process<select required value={form.brand_process_id} onChange={e => setForm(x => ({ ...x, brand_process_id: e.target.value }))}><option value="">Choose brand process</option>{relations?.map(x => <option key={x.id} value={x.id}>{x.brand?.name} · {x.process?.name}</option>)}</select></label><label>Allocation percent<input type="number" min="1" max="100" value={form.allocation_percent} onChange={e => setForm(x => ({ ...x, allocation_percent: e.target.value }))} /></label><div className="form-actions"><button className="btn btn-primary"><Plus size={15} /> Save assignment</button></div></form>{error && <div className="error-banner">{error}</div>}</div><div className="card directory-card"><div className="directory-tools"><div><b>{assignments?.length ?? 0} active allocations</b><span>Assignment history is stored server side</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Brand</th><th>Process</th><th>Allocation</th><th>Effective from</th><th>Status</th></tr></thead><tbody>{assignments?.map(x => <tr key={x.id}><td><b>{x.employee?.full_name}</b><small className="table-sub">{x.employee?.employee_code}</small></td><td>{x.brand?.name}</td><td>{x.process?.name}</td><td>{x.allocation_percent}%</td><td>{x.effective_start}</td><td><span className="status-tag tag-green">Active</span></td></tr>)}</tbody></table></div></div></>
+}
+
+function RosterPage() {
+  const qc = useQueryClient()
+  const { data: rosters } = useQuery({ queryKey: ['rosters'], queryFn: () => api<RosterRecord[]>('/rosters') })
+  const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
+  const { data: relations } = useQuery({ queryKey: ['bp'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
+  const { data: shifts } = useQuery({ queryKey: ['shifts'], queryFn: () => api<ShiftRecord[]>('/shifts') })
+  const { user } = useAuth()
+  const [year, setYear] = useState(new Date().getFullYear())
+  const [month, setMonth] = useState(new Date().getMonth() + 1)
+  const [roster, setRoster] = useState<RosterData | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [filter, setFilter] = useState('')
+  const [editForm, setEditForm] = useState({ employee_id: '', brand_process_id: '', shift_id: '', date: '' })
+  const [approvalComment, setApprovalComment] = useState('')
+  const generate = async () => { setBusy(true); setError(''); try { const result = await post('/rosters/generate', { year, month, time_limit_seconds: 20 }) as { roster_id: string }; const detail = await api<RosterData>(`/rosters/${result.roster_id}`); setRoster(detail); await qc.invalidateQueries({ queryKey: ['rosters'] }) } catch (x) { setError((x as Error).message) } finally { setBusy(false) } }
+  const selectedRoster = async (id: string) => { setError(''); try { setRoster(await api<RosterData>(`/rosters/${id}`)) } catch (e) { setError((e as Error).message) } }
+  const editAssignment = async (payload: { employee_id: string; brand_process_id: string; shift_id: string; date: string; action: 'add' | 'remove'; assignment_id?: string }) => {
+    if (!roster) return
+    setError('')
+    try {
+      const result = await post(`/rosters/${roster.id}/edit`, payload) as { version_id: string }
+      setRoster(await api<RosterData>(`/rosters/${roster.id}?version_id=${result.version_id}`))
+      await qc.invalidateQueries({ queryKey: ['rosters'] })
+    } catch (x) { setError((x as Error).message) }
+  }
+  const approveRoster = async (status: 'submit' | 'approved' | 'rejected' | 'publish') => {
+    if (!roster) return
+    if (status === 'rejected' && !approvalComment.trim()) { setError('Add a rejection comment before returning this roster.'); return }
+    setError('')
+    try {
+      if (status === 'publish') await post(`/rosters/${roster.id}/publish`, {})
+      else if (status === 'submit') await post(`/rosters/${roster.id}/submit`, {})
+      else await post(`/rosters/${roster.id}/approval`, { values: { status, comment: approvalComment.trim() } })
+      setRoster(await api<RosterData>(`/rosters/${roster.id}`))
+      await qc.invalidateQueries({ queryKey: ['rosters'] })
+      setApprovalComment('')
+    } catch (x) { setError((x as Error).message) }
+  }
+  const exportRoster = async (format: 'csv' | 'xlsx' | 'pdf') => { if (roster) { const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000/api'}/rosters/${roster.id}/versions/${roster.version.id}/export.${format}`, { headers: { Authorization: `Bearer ${getToken() || ''}` } }); if (!response.ok) { setError('Export failed. Check your session and try again.'); return } const url = URL.createObjectURL(await response.blob()); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `roster-${roster.year}-${String(roster.month).padStart(2, '0')}.${format}`; anchor.click(); URL.revokeObjectURL(url) } }
+  const rows = (roster?.assignments || []).filter(x => !filter || `${x.employee?.full_name} ${x.brand?.name} ${x.process?.name}`.toLowerCase().includes(filter.toLowerCase()))
+  return <><PageHeading eyebrow="MONTHLY PLANNING" title="Roster planner" subtitle="Generate a constrained schedule, inspect coverage gaps and revise a saved draft." action={roster && <div className="export-actions"><button className="btn btn-outline" onClick={() => void exportRoster('csv')}><Download size={15} /> CSV</button><button className="btn btn-outline" onClick={() => void exportRoster('xlsx')}>Excel</button><button className="btn btn-outline" onClick={() => void exportRoster('pdf')}>PDF</button></div>} />
+    <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>
+    {error && <div className="error-banner">{error}</div>}
+    {roster && <><div className="roster-summary"><div className="summary-status"><div className={`status-orb ${roster.version.validation?.valid ? 'orb-good' : 'orb-warn'}`}>{roster.version.validation?.valid ? <CheckCircle2 size={20} /> : <Clock3 size={20} />}</div><div><b>{roster.version.solver_status} · Version {roster.version.version_number}</b><span>{roster.version.validation?.valid ? 'Independent validation passed.' : `${roster.version.validation?.critical_count ?? 0} critical issues need review.`}</span></div></div><span className="status-tag tag-grey">{roster.status}</span></div>
+      <div className="card directory-card"><div className="directory-tools"><div><b>Review and approvals</b><span>Critical validation findings block submission and publication.</span></div><div className="tool-actions">{roster.status === 'draft' && <button className="btn btn-primary" disabled={!roster.version.validation?.valid} onClick={() => void approveRoster('submit')}>Submit for approval</button>}{roster.status === 'pending_approval' && ['pod_lead', 'operations_manager', 'super_admin'].includes(user?.role || '') && <><input aria-label="Approval comment" placeholder="Comment (required for rejection)" value={approvalComment} onChange={e => setApprovalComment(e.target.value)} /><button className="btn btn-outline" onClick={() => void approveRoster('rejected')}>Return with comment</button><button className="btn btn-primary" onClick={() => void approveRoster('approved')}>Approve stage</button></>}{roster.status === 'approved' && ['operations_manager', 'super_admin'].includes(user?.role || '') && <button className="btn btn-primary" onClick={() => void approveRoster('publish')}>Publish roster</button>}</div></div></div>
+      {roster.status === 'draft' && <div className="card create-card"><div className="card-head"><div><div className="eyebrow">MANUAL REVISION</div><h3>Add a coverage assignment</h3></div><span className="helper-note">Saving an edit creates a new version and reruns independent validation.</span></div><form className="record-form" onSubmit={e => { e.preventDefault(); void editAssignment({ ...editForm, action: 'add' }) }}><label>Employee<select required value={editForm.employee_id} onChange={e => setEditForm(x => ({ ...x, employee_id: e.target.value }))}><option value="">Choose employee</option>{employees?.items.map(x => <option key={x.id} value={x.id}>{String(x.full_name)} · {String(x.employee_code)}</option>)}</select></label><label>Brand · process<select required value={editForm.brand_process_id} onChange={e => setEditForm(x => ({ ...x, brand_process_id: e.target.value }))}><option value="">Choose brand process</option>{relations?.map(x => <option key={x.id} value={x.id}>{x.brand?.name} · {x.process?.name}</option>)}</select></label><label>Shift<select required value={editForm.shift_id} onChange={e => setEditForm(x => ({ ...x, shift_id: e.target.value }))}><option value="">Choose shift</option>{shifts?.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Date<input required type="date" min={`${roster.year}-${String(roster.month).padStart(2, '0')}-01`} max={`${roster.year}-${String(roster.month).padStart(2, '0')}-${new Date(roster.year, roster.month, 0).getDate()}`} value={editForm.date} onChange={e => setEditForm(x => ({ ...x, date: e.target.value }))} /></label><div className="form-actions"><button className="btn btn-primary"><Plus size={15} /> Add assignment</button></div></form></div>}
+      {roster.version.validation?.conflicts?.length > 0 && <div className="conflict-list">{roster.version.validation.conflicts.slice(0, 8).map((c, i) => <div className="conflict-row" key={i}><div className="conflict-level">!</div><div><b>{String(c.type).replaceAll('_', ' ')}</b><span>{String(c.description)} {Array.isArray(c.recommendations) && c.recommendations.length ? `Suggested backup: ${c.recommendations.join(', ')}` : ''}</span></div><time>{String(c.date || '')}</time></div>)}</div>}
+      <div className="card directory-card roster-table-card"><div className="directory-tools"><div><b>{rows.length} scheduled assignments</b><span>{roster.assignments.length} saved entries · {new Date(roster.year, roster.month - 1).toLocaleString('en', { month: 'long', year: 'numeric' })}</span></div><div className="tool-actions"><div className="table-search"><Search size={15} /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter roster" /></div></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Employee</th><th>Brand</th><th>Process</th><th>Shift</th><th>Day status</th>{roster.status === 'draft' && <th>Action</th>}</tr></thead><tbody>{rows.slice(0, 250).map(x => <tr key={x.id}><td><b>{new Date(`${x.date}T00:00:00`).toLocaleDateString('en', { day: '2-digit', month: 'short' })}</b><small className="table-sub">{new Date(`${x.date}T00:00:00`).toLocaleDateString('en', { weekday: 'long' })}</small></td><td>{x.employee?.full_name}</td><td>{x.brand?.name}</td><td>{x.process?.name}</td><td>{x.shift?.name}</td><td><span className="status-tag tag-green">Working</span></td>{roster.status === 'draft' && <td><button className="small-button danger" onClick={() => void editAssignment({ employee_id: x.employee_id, brand_process_id: x.brand_process_id, shift_id: x.shift_id, date: x.date, action: 'remove', assignment_id: x.id })}>Remove</button></td>}</tr>)}</tbody></table>{rows.length > 250 && <div className="empty-inline">Showing the first 250 of {rows.length} entries. Export CSV for the complete schedule.</div>}</div></div></>}
+    <div className="card directory-card"><div className="directory-tools"><div><b>Saved roster versions</b><span>Drafts are persisted and can be revisited.</span></div></div><div className="saved-rosters">{rosters?.map(r => <button className="saved-roster" key={r.id} onClick={() => void selectedRoster(r.id)}><div className="attention-icon attention-purple"><CalendarDays size={16} /></div><span><b>{r.name}</b><small>{r.year}-{String(r.month).padStart(2, '0')} · {r.status}</small></span><ArrowUpRight size={14} /></button>)}{!rosters?.length && <div className="empty-inline">Generate the first roster to see version history.</div>}</div></div>
+  </>
+}
+
+function LeavePage() {
+  const qc = useQueryClient()
+  const { user } = useAuth()
+  const { data: leaves } = useQuery({ queryKey: ['leaves'], queryFn: () => api<LeaveRecord[]>('/leaves') })
+  const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
+  const [form, setForm] = useState({ employee_id: user?.employee_id || '', leave_type: 'planned', start_date: '', end_date: '', reason: '' })
+  const [error, setError] = useState('')
+  const manager = ['super_admin', 'operations_manager'].includes(user?.role || '')
+  const submit = async (e: React.FormEvent) => { e.preventDefault(); setError(''); try { await post('/leaves', form); await qc.invalidateQueries({ queryKey: ['leaves'] }); await qc.invalidateQueries({ queryKey: ['dashboard'] }) } catch (x) { setError((x as Error).message) } }
+  const decide = async (id: string, status: string) => { await post(`/leaves/${id}/decision`, { values: { status } }); await qc.invalidateQueries({ queryKey: ['leaves'] }); await qc.invalidateQueries({ queryKey: ['dashboard'] }) }
+  return <><PageHeading eyebrow="TEAM AVAILABILITY" title="Leave requests" subtitle="Review requests and keep approved time away in the schedule model." /><div className="card create-card"><div className="card-head"><div><div className="eyebrow">NEW REQUEST</div><h3>Submit leave</h3></div><span className="helper-note">Pending leave is a warning; only approved leave blocks scheduling.</span></div><form className="record-form" onSubmit={submit}>{manager && <label>Employee<select required value={form.employee_id} onChange={e => setForm(x => ({ ...x, employee_id: e.target.value }))}><option value="">Choose employee</option>{employees?.items.map(e => <option value={e.id} key={e.id}>{String(e.full_name)}</option>)}</select></label>}<label>Leave type<select value={form.leave_type} onChange={e => setForm(x => ({ ...x, leave_type: e.target.value }))}>{['planned', 'sick', 'casual', 'emergency', 'unpaid'].map(x => <option key={x}>{x}</option>)}</select></label><label>Start date<input type="date" required value={form.start_date} onChange={e => setForm(x => ({ ...x, start_date: e.target.value }))} /></label><label>End date<input type="date" required value={form.end_date} onChange={e => setForm(x => ({ ...x, end_date: e.target.value }))} /></label><label>Reason<input value={form.reason} onChange={e => setForm(x => ({ ...x, reason: e.target.value }))} placeholder="Optional details" /></label><div className="form-actions"><button className="btn btn-primary">Submit request</button></div></form>{error && <div className="error-banner">{error}</div>}</div><div className="card directory-card"><div className="directory-tools"><div><b>{leaves?.length ?? 0} leave requests</b><span>Approval history and status</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Reason</th><th>Status</th>{manager && <th>Decision</th>}</tr></thead><tbody>{leaves?.map(x => <tr key={x.id}><td>{String(employees?.items.find(e => e.id === x.employee_id)?.full_name || 'Employee')}</td><td>{x.leave_type}</td><td>{x.start_date} – {x.end_date}</td><td>{x.reason || '—'}</td><td><span className={`status-tag ${x.status === 'approved' ? 'tag-green' : x.status === 'rejected' ? 'tag-grey' : 'tag-amber'}`}>{x.status}</span></td>{manager && <td>{x.status === 'pending' && <div className="inline-actions"><button className="small-button" onClick={() => void decide(x.id, 'approved')}>Approve</button><button className="small-button danger" onClick={() => void decide(x.id, 'rejected')}>Reject</button></div>}</td>}</tr>)}</tbody></table></div></div></>
+}
+
+function CompOffPage() {
+  const qc = useQueryClient()
+  const { user } = useAuth()
+  const { data: requests } = useQuery({ queryKey: ['comp-offs'], queryFn: () => api<CompOffRecord[]>('/comp-offs') })
+  const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
+  const manager = ['super_admin', 'operations_manager'].includes(user?.role || '')
+  const [form, setForm] = useState({ employee_id: user?.employee_id || '', earned_date: '', requested_date: '', reason: '' })
+  const [error, setError] = useState('')
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError('')
+    try {
+      await post('/comp-offs', { values: form })
+      await qc.invalidateQueries({ queryKey: ['comp-offs'] })
+      setForm(x => ({ ...x, earned_date: '', requested_date: '', reason: '' }))
+    } catch (cause) { setError((cause as Error).message) }
+  }
+  const decide = async (id: string, status: 'approved' | 'rejected') => {
+    setError('')
+    try {
+      await post(`/comp-offs/${id}/decision`, { values: { status } })
+      await qc.invalidateQueries({ queryKey: ['comp-offs'] })
+      await qc.invalidateQueries({ queryKey: ['availability'] })
+    } catch (cause) { setError((cause as Error).message) }
+  }
+  return <>
+    <PageHeading eyebrow="TEAM AVAILABILITY" title="Comp-off requests" subtitle="Request earned time off and record manager decisions." />
+    <div className="card create-card"><div className="card-head"><div><div className="eyebrow">NEW REQUEST</div><h3>Request comp-off</h3></div><span className="helper-note">Approval blocks the requested date and revalidates saved drafts.</span></div>
+      <form className="record-form" onSubmit={submit}>
+        {manager && <label>Employee<select required value={form.employee_id} onChange={event => setForm(x => ({ ...x, employee_id: event.target.value }))}><option value="">Choose employee</option>{employees?.items.map(employee => <option key={employee.id} value={employee.id}>{String(employee.full_name)}</option>)}</select></label>}
+        <label>Earned on<input type="date" required value={form.earned_date} onChange={event => setForm(x => ({ ...x, earned_date: event.target.value }))} /></label>
+        <label>Requested day off<input type="date" required value={form.requested_date} onChange={event => setForm(x => ({ ...x, requested_date: event.target.value }))} /></label>
+        <label>Reason<input value={form.reason} onChange={event => setForm(x => ({ ...x, reason: event.target.value }))} placeholder="Optional details" /></label>
+        <div className="form-actions"><button className="btn btn-primary">Submit request</button></div>
+      </form>{error && <div className="error-banner">{error}</div>}
+    </div>
+    <div className="card directory-card"><div className="directory-tools"><div><b>{requests?.length ?? 0} comp-off requests</b><span>Approval status and dates</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Earned date</th><th>Requested date</th><th>Reason</th><th>Status</th>{manager && <th>Decision</th>}</tr></thead><tbody>{requests?.map(request => <tr key={request.id}><td>{String(employees?.items.find(employee => employee.id === request.employee_id)?.full_name || 'Employee')}</td><td>{request.earned_date}</td><td>{request.requested_date}</td><td>{request.reason || '—'}</td><td><span className={`status-tag ${request.status === 'approved' ? 'tag-green' : request.status === 'rejected' ? 'tag-grey' : 'tag-amber'}`}>{request.status}</span></td>{manager && <td>{request.status === 'pending' && <div className="inline-actions"><button className="small-button" onClick={() => void decide(request.id, 'approved')}>Approve</button><button className="small-button danger" onClick={() => void decide(request.id, 'rejected')}>Reject</button></div>}</td>}</tr>)}</tbody></table>{!requests?.length && <div className="empty-inline">No comp-off requests yet.</div>}</div></div>
+  </>
+}
+
+function AvailabilityPage() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['availability'], queryFn: () => api<AvailabilityRecord[]>('/availability') })
+  const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
+  const [form, setForm] = useState({ employee_id: '', date: '', status: 'unavailable', reason: '', mandatory: true })
+  const submit = async (e: React.FormEvent) => { e.preventDefault(); await post('/availability', form); await qc.invalidateQueries({ queryKey: ['availability'] }) }
+  return <><PageHeading eyebrow="CAPACITY INPUTS" title="Availability" subtitle="Record dated restrictions before the solver builds coverage." /><div className="card create-card"><div className="card-head"><div><div className="eyebrow">DATE RESTRICTION</div><h3>Update availability</h3></div><span className="helper-note">Mandatory restrictions affect optimization; preferences remain soft.</span></div><form className="record-form" onSubmit={submit}><label>Employee<select required value={form.employee_id} onChange={e => setForm(x => ({ ...x, employee_id: e.target.value }))}><option value="">Choose employee</option>{employees?.items.map(e => <option key={e.id} value={e.id}>{String(e.full_name)}</option>)}</select></label><label>Date<input type="date" required value={form.date} onChange={e => setForm(x => ({ ...x, date: e.target.value }))} /></label><label>Availability<select value={form.status} onChange={e => setForm(x => ({ ...x, status: e.target.value }))}><option value="unavailable">Unavailable</option><option value="partial">Partially available</option><option value="available">Available</option></select></label><label>Reason<input value={form.reason} onChange={e => setForm(x => ({ ...x, reason: e.target.value }))} /></label><label className="checkbox-label"><input type="checkbox" checked={form.mandatory} onChange={e => setForm(x => ({ ...x, mandatory: e.target.checked }))} /> Mandatory scheduling restriction</label><div className="form-actions"><button className="btn btn-primary">Save availability</button></div></form></div><div className="card directory-card"><div className="directory-tools"><div><b>{data?.length ?? 0} availability records</b><span>Saved restrictions</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Date</th><th>Status</th><th>Reason</th><th>Restriction</th></tr></thead><tbody>{data?.map(x => <tr key={x.id}><td>{String(employees?.items.find(e => e.id === x.employee_id)?.full_name || 'Employee')}</td><td>{x.date}</td><td>{x.status}</td><td>{x.reason || '—'}</td><td>{x.mandatory ? 'Mandatory' : 'Preference'}</td></tr>)}</tbody></table></div></div></>
+}
+
+function HolidayPage() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['holidays'], queryFn: () => api<HolidayRecord[]>('/holidays') })
+  const [form, setForm] = useState({ name: '', date: '', region: 'Fictional DataStraw demo calendar', applies_to: ['organization'] })
+  const submit = async (e: React.FormEvent) => { e.preventDefault(); await post('/holidays', form); setForm(x => ({ ...x, name: '', date: '' })); await qc.invalidateQueries({ queryKey: ['holidays'] }) }
+  return <><PageHeading eyebrow="OPERATING CALENDARS" title="Holiday calendar" subtitle="Configure organization dates with an explicit fictional sample region." /><div className="card create-card"><div className="card-head"><div><div className="eyebrow">ADD A DATE</div><h3>New public holiday</h3></div><span className="helper-note">Seeded sample dates are fictional, not an authoritative holiday calendar.</span></div><form className="record-form" onSubmit={submit}><label>Holiday name<input required value={form.name} onChange={e => setForm(x => ({ ...x, name: e.target.value }))} /></label><label>Date<input type="date" required value={form.date} onChange={e => setForm(x => ({ ...x, date: e.target.value }))} /></label><label>Region<input value={form.region} onChange={e => setForm(x => ({ ...x, region: e.target.value }))} /></label><div className="form-actions"><button className="btn btn-primary"><Plus size={15} /> Add date</button></div></form></div><div className="card directory-card"><div className="directory-tools"><div><b>{data?.length ?? 0} calendar dates</b><span>Applies to the organization unless targeted</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Holiday</th><th>Region</th><th>Applies to</th><th>Status</th></tr></thead><tbody>{data?.map(x => <tr key={x.id}><td>{new Date(`${x.date}T00:00:00`).toLocaleDateString('en', { day: '2-digit', month: 'short', year: 'numeric' })}</td><td>{x.name}</td><td>{x.region}</td><td>{x.applies_to?.join(', ')}</td><td><span className="status-tag tag-green">Active</span></td></tr>)}</tbody></table></div></div></>
+}
+
+function ReportsPage() {
+  const month = new Date().getMonth() + 1
+  const year = new Date().getFullYear()
+  const { data } = useQuery({ queryKey: ['workload', year, month], queryFn: () => api<Array<{ employee_id: string; employee: string; assignments: number; hours: number }>>(`/reports/workload?year=${year}&month=${month}`) })
+  return <><PageHeading eyebrow="REPORTING & ANALYTICS" title="Workload report" subtitle="Review scheduled hours by employee for the latest saved monthly version." /><div className="card directory-card"><div className="directory-tools"><div><b>{data?.length ?? 0} employees with assignments</b><span>{new Date(year, month - 1).toLocaleString('en', { month: 'long', year: 'numeric' })}</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Assignments</th><th>Scheduled hours</th><th>Workload</th></tr></thead><tbody>{data?.map(x => <tr key={x.employee_id}><td><b>{x.employee}</b></td><td>{x.assignments}</td><td>{x.hours.toFixed(1)} h</td><td><div className="load-track"><div className="load-fill" style={{ width: `${Math.min(100, x.hours / 160 * 100)}%` }} /></div></td></tr>)}</tbody></table>{!data?.length && <div className="empty-state"><div className="empty-chart-icon"><Activity size={20} /></div><b>No workload to report</b><span>Generate a roster to calculate hours from saved assignments.</span><a className="btn btn-outline" href="/rosters">Open planner <ArrowUpRight size={14} /></a></div>}</div></div></>
+}
+
+function App() {
+  return <Routes><Route path="/login" element={<Login />} /><Route path="/*" element={<Protected><Shell /></Protected>} /></Routes>
+}
+
+export default App
