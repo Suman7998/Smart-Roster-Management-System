@@ -9,9 +9,9 @@
 | Alembic and seed | Passed | Fresh temporary SQLite database migrated to head and seeded with 36 employees, 15 brands, 4 pods, and 8 processes. |
 | TypeScript typecheck | Passed | `npm run typecheck`. |
 | ESLint | Passed | `npm run lint`. |
-| Vitest | Passed: 1 test | Unauthenticated route behavior. |
+| Vitest | Passed: 3 tests | Unauthenticated route plus roster calendar day detail and navigation behavior. |
 | Vite production build | Passed | `npm run build`; current local bundle built successfully. |
-| Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, and comp-off workflow against a temporary seeded SQLite database. |
+| Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, comp-off workflow, and roster-calendar screen against a temporary seeded SQLite database. |
 | Supabase schema/RLS | Applied | Dedicated project has the schema, seed, RLS and Auth hook; Supabase security advisor returned no findings. |
 | Live frontend page | Responds | Public login page is reachable. Latest local source still needs a new Vercel deployment. |
 | Render API health | Not passing | `DATABASE_URL` is blank, so `/health` and `/docs` timed out during the check. |

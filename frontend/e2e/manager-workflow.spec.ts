@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("a manager signs in and opens employee and comp-off workflows", async ({ page }) => {
+test("a manager signs in and opens employee, comp-off, and roster-calendar workflows", async ({ page }) => {
   await page.goto("/login");
   await page.getByLabel("Email address").fill("manager@example.test");
   await page.getByLabel("Password").fill("RosterDemo2026!");
@@ -16,4 +16,8 @@ test("a manager signs in and opens employee and comp-off workflows", async ({ pa
   await page.getByRole("link", { name: "Comp-off requests" }).click();
   await expect(page.getByRole("heading", { name: "Comp-off requests" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Request comp-off" })).toBeVisible();
+  await page.getByRole("link", { name: "Roster planner" }).click();
+  await expect(page.getByRole("heading", { name: "Roster planner" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Monthly roster calendar" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Day status" })).toBeVisible();
 });
