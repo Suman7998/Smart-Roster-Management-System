@@ -144,6 +144,42 @@ def test_roster_detail_includes_employee_pod_scope(api_client):
     assert updated_comparison.json()["modified"][0]["after"]["shift"] == "API Shift"
 
 
+def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, monkeypatch):
+    client, token = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        roster = Roster(organization_id=org.id, name="Incremental roster", year=2026, month=12, status="draft")
+        db.add(roster)
+        db.flush()
+        base = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE")
+        db.add(base)
+        db.commit()
+        roster_id, base_id = roster.id, base.id
+
+    invoked = {}
+
+    def fake_generate_month(database, organization_id, request, actor_id, **kwargs):
+        invoked.update(kwargs)
+        invoked["organization_id"] = organization_id
+        invoked["year"] = request.year
+        invoked["month"] = request.month
+        return {"version_id": "new-version", "version_number": 2, "solver_status": "INFEASIBLE", "preserved_assignment_count": 12}
+
+    monkeypatch.setattr("app.main.generate_month", fake_generate_month)
+    response = client.post(
+        f"/api/rosters/{roster_id}/reoptimize",
+        json={"base_version_id": base_id, "start_date": "2026-12-03", "end_date": "2026-12-05"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert invoked["baseline_version_id"] == base_id
+    assert invoked["affected_start"] == date(2026, 12, 3)
+    assert invoked["affected_end"] == date(2026, 12, 5)
+    assert response.json()["full_month_fallback_available"] is True
+    assert response.json()["reoptimization"]["preserved_assignment_count"] == 12
+
+
 def test_employee_can_only_read_their_published_roster(api_client):
     client, token = api_client
     headers = {"Authorization": f"Bearer {token}"}

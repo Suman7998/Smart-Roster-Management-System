@@ -18,6 +18,12 @@ The weighted objective minimizes avoidable extra coverage, preferred-off violati
 
 `OPTIMAL` means CP-SAT proved the best objective. `FEASIBLE` means a valid solution was found before proving optimality. `INFEASIBLE` means no assignment satisfies the modeled hard constraints. `MODEL_INVALID` and `UNKNOWN` are kept distinct. A time-limited run can return `FEASIBLE` or `UNKNOWN`; the API persists that status.
 
+## Date-window reoptimization
+
+Managers can reoptimize an inclusive date range from an existing roster version. The API creates a new version, copies assignments outside that range unchanged, and only creates solver variables inside it. Preserved assignments still count toward employee weekly-hour limits and block overlapping or too-close shifts. Candidate changes carry a switching penalty so valid prior assignments in the affected window are preferred when constraints allow.
+
+The new version is independently validated and can be compared with its source version. If CP-SAT cannot find a solution or the resulting version still has critical validation findings, the UI offers a full-month solve for the same roster. Existing out-of-window coverage gaps are reported and left for the full-month fallback rather than silently changing preserved dates.
+
 ## Independent validation
 
 `validate_version` queries persisted assignments and independently checks employee status, assignment eligibility/effective dates, required skills, leave, date availability, weekly offs, partial-day restrictions, time overlap, minimum rest across shifts (including overnight windows), weekly-hour limits, and process coverage by date. Coverage gaps include required/actual counts and backup candidates. Publication and submission call this validator again.

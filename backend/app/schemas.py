@@ -127,6 +127,13 @@ class RosterGenerateInput(BaseModel):
     time_limit_seconds: int = Field(default=20, ge=1, le=120)
 
 
+class RosterReoptimizeInput(BaseModel):
+    base_version_id: str
+    start_date: DateValue
+    end_date: DateValue
+    time_limit_seconds: int = Field(default=20, ge=1, le=120)
+
+
 class RosterEditInput(BaseModel):
     employee_id: str
     brand_process_id: str

@@ -38,7 +38,16 @@ def _is_unavailable(employee_id, day, avail_rows, leaves) -> bool:
     return any(l.employee_id == employee_id and l.start_date <= day <= l.end_date for l in leaves)
 
 
-def generate_month(db: Session, organization_id: str, request: RosterGenerateInput, actor_id: str | None = None) -> dict:
+def generate_month(
+    db: Session,
+    organization_id: str,
+    request: RosterGenerateInput,
+    actor_id: str | None = None,
+    *,
+    baseline_version_id: str | None = None,
+    affected_start: date | None = None,
+    affected_end: date | None = None,
+) -> dict:
     from ortools.sat.python import cp_model
 
     started = monotonic()
@@ -63,6 +72,30 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
     db.add(version)
     db.flush()
 
+    reoptimizing = baseline_version_id is not None
+    baseline_rows = []
+    fixed_rows = []
+    baseline_keys = set()
+    if reoptimizing:
+        if affected_start is None or affected_end is None or affected_start > affected_end:
+            raise ValueError("An ordered affected date range is required for reoptimization")
+        if affected_start < first or affected_end >= end:
+            raise ValueError("The affected date range must remain inside the roster month")
+        baseline_rows = list(db.scalars(select(RosterAssignment).where(
+            RosterAssignment.roster_version_id == baseline_version_id,
+        )))
+        baseline_keys = {(row.employee_id, row.brand_process_id, row.date, row.shift_id) for row in baseline_rows}
+        fixed_rows = [row for row in baseline_rows if row.date < affected_start or row.date > affected_end]
+        for row in fixed_rows:
+            db.add(RosterAssignment(
+                roster_version_id=version.id,
+                employee_id=row.employee_id,
+                brand_process_id=row.brand_process_id,
+                date=row.date,
+                shift_id=row.shift_id,
+                source=row.source,
+            ))
+
     employees = list(db.scalars(select(Employee).where(Employee.organization_id == organization_id, Employee.active.is_(True), Employee.status == "active")))
     if pod_filter:
         employees = [e for e in employees if e.pod_id in pod_filter]
@@ -85,6 +118,22 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
     eligible_by_relation: dict[str, list[EmployeeAssignment]] = defaultdict(list)
     for assignment in assignments:
         eligible_by_relation[assignment.brand_process_id].append(assignment)
+    fixed_by_employee: dict[str, list[tuple[RosterAssignment, Shift]]] = defaultdict(list)
+    fixed_by_task_day: dict[tuple[str, date], int] = defaultdict(int)
+    fixed_weekly_minutes: dict[tuple[str, int, int], int] = defaultdict(int)
+    fixed_weekly_caps: dict[tuple[str, int, int], list[int]] = defaultdict(list)
+    fixed_counts: dict[str, int] = defaultdict(int)
+    for row in fixed_rows:
+        fixed_by_task_day[(row.brand_process_id, row.date)] += 1
+        fixed_counts[row.employee_id] += 1
+        fixed_shift = db.get(Shift, row.shift_id)
+        if fixed_shift:
+            fixed_by_employee[row.employee_id].append((row, fixed_shift))
+            iso = row.date.isocalendar()
+            fixed_weekly_minutes[(row.employee_id, iso.year, iso.week)] += shift_minutes(fixed_shift)
+            for assignment in eligible_by_relation.get(row.brand_process_id, []):
+                if assignment.employee_id == row.employee_id and assignment.max_weekly_hours:
+                    fixed_weekly_caps[(row.employee_id, iso.year, iso.week)].append(assignment.max_weekly_hours * 60)
     availability = list(db.scalars(select(EmployeeAvailability).where(EmployeeAvailability.date >= first, EmployeeAvailability.date < end)))
     leaves = list(db.scalars(select(LeaveRequest).where(LeaveRequest.status == "approved", LeaveRequest.start_date < end, LeaveRequest.end_date >= first)))
     pending_leaves = list(db.scalars(select(LeaveRequest).where(LeaveRequest.status == "pending", LeaveRequest.start_date < end, LeaveRequest.end_date >= first)))
@@ -119,7 +168,7 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
                     task_index += 1
                     if not shift:
                         diagnostics.append({"type": "missing_shift", "date": day.isoformat(), "brand_process_id": relation.id, "message": "No active shift is configured for an operating process."})
-                    else:
+                    elif not reoptimizing or affected_start <= day <= affected_end:
                         eligible_assignments = eligible_by_relation[relation.id]
                         for assignment in eligible_assignments:
                             employee = employee_by_id.get(assignment.employee_id)
@@ -135,15 +184,30 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
                             partial = [a for a in availability if a.employee_id == employee.id and a.date == day and a.mandatory and a.status == "partial" and a.start_time and a.end_time]
                             if any(_times_overlap(shift.start_time, shift.end_time, a.start_time, a.end_time) for a in partial):
                                 continue
+                            candidate_start, candidate_end = absolute_span(day, shift)
+                            blocked_by_fixed = False
+                            for fixed_row, fixed_shift in fixed_by_employee.get(employee.id, []):
+                                fixed_start, fixed_end = absolute_span(fixed_row.date, fixed_shift)
+                                gap = max(candidate_start - fixed_end, fixed_start - candidate_end)
+                                if candidate_start < fixed_end and fixed_start < candidate_end or gap < employee.min_rest_hours * 60:
+                                    blocked_by_fixed = True
+                                    break
+                            if blocked_by_fixed:
+                                continue
                             variable = model.NewBoolVar(f"x_{task_index}_{employee.id.replace('-', '')[:6]}")
                             task_vars[task_key].append(variable)
                             variable_info.append({"var": variable, "employee": employee, "relation": relation, "date": day, "shift": shift, "assignment": assignment, "task": task_key})
-                    vars_for_task = task_vars[task_key]
-                    model.Add(sum(vars_for_task) >= required)
-                    requirements = [r for r in process_requirements if r.date == day] or [r for r in process_requirements if r.date is None and r.weekday == day.weekday()]
-                    max_staff = requirements[-1].max_staff if requirements else None
-                    if max_staff is not None:
-                        model.Add(sum(vars_for_task) <= max_staff)
+                    else:
+                        fixed_count = fixed_by_task_day[(relation.id, day)]
+                        if fixed_count < required:
+                            diagnostics.append({"type": "coverage_gap_outside_window", "date": day.isoformat(), "brand_process_id": relation.id, "missing": required - fixed_count, "message": "Coverage is already short outside the reoptimization window; expand the window or run a full-month reoptimization."})
+                    if not reoptimizing or affected_start <= day <= affected_end:
+                        vars_for_task = task_vars[task_key]
+                        model.Add(sum(vars_for_task) >= required)
+                        requirements = [r for r in process_requirements if r.date == day] or [r for r in process_requirements if r.date is None and r.weekday == day.weekday()]
+                        max_staff = requirements[-1].max_staff if requirements else None
+                        if max_staff is not None:
+                            model.Add(sum(vars_for_task) <= max_staff)
             day += timedelta(days=1)
 
     # Prevent simultaneous work and enforce minimum rest across dates and overnight shifts.
@@ -170,8 +234,11 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
         employee = employee_by_id[employee_id]
         limits = [employee.max_weekly_hours * 60]
         limits.extend(a.max_weekly_hours * 60 for a in (i["assignment"] for i in infos) if a.max_weekly_hours)
+        iso = infos[0]["date"].isocalendar()
+        limits.extend(fixed_weekly_caps[(employee_id, iso.year, iso.week)])
         limit = min(limits)
-        model.Add(sum(i["var"] * shift_minutes(i["shift"]) for i in infos) <= limit)
+        fixed_minutes = fixed_weekly_minutes[(employee_id, iso.year, iso.week)]
+        model.Add(fixed_minutes + sum(i["var"] * shift_minutes(i["shift"]) for i in infos) <= limit)
 
     # Minimize avoidable staffing and balance work with a deterministic weighted objective.
     penalties = []
@@ -184,14 +251,17 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
             penalties.append(info["var"] * 7)
         if employee.preferred_shift_ids and info["shift"].id not in employee.preferred_shift_ids:
             penalties.append(info["var"] * 3)
+        if reoptimizing and (employee.id, info["relation"].id, info["date"], info["shift"].id) not in baseline_keys:
+            penalties.append(info["var"] * 40)
     # Pairwise workload balance; preference costs remain lower than the cost of needless extra staff.
     employee_variables = defaultdict(list)
     for info in variable_info:
         employee_variables[info["employee"].id].append(info["var"])
     loads = {}
-    for employee_id, variables in employee_variables.items():
+    for employee_id in set(employee_variables) | set(fixed_counts):
+        variables = employee_variables[employee_id]
         load = model.NewIntVar(0, 7440, f"load_{employee_id.replace('-', '')[:8]}")
-        model.Add(load == sum(variables))
+        model.Add(load == fixed_counts[employee_id] + sum(variables))
         loads[employee_id] = load
     ids = list(loads)
     for i, left_id in enumerate(ids):
@@ -215,7 +285,7 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
     solver_status = status_names.get(status_code, "UNKNOWN")
     if status_code == cp_model.UNKNOWN and solver.WallTime() >= request.time_limit_seconds * 0.98:
         solver_status = "TIMEOUT"
-    assignment_count = 0
+    assignment_count = len(fixed_rows)
     if status_code in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         for info in variable_info:
             if solver.BooleanValue(info["var"]):
@@ -248,6 +318,7 @@ def generate_month(db: Session, organization_id: str, request: RosterGenerateInp
         "objective_value": version.objective_value,
         "generation_seconds": version.generation_seconds,
         "assignment_count": assignment_count,
+        "preserved_assignment_count": len(fixed_rows),
         "diagnostics": diagnostics,
         "pending_leave_warnings": pending_warnings,
         "validation": validation,

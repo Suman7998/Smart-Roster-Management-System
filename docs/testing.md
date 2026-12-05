@@ -5,11 +5,11 @@
 | Check | Result | Scope |
 | --- | --- | --- |
 | Python `compileall` | Passed | Backend and seed modules compile. |
-| Backend Pytest | Passed: 12 tests | API, access scoping, roster version compare/edit, validation, calendar exceptions, and seed behavior against isolated SQLite. |
+| Backend Pytest | Passed: 13 tests | API, access scoping, roster version compare/edit, date-window reoptimization request/fallback behavior, validation, calendar exceptions, and seed behavior against isolated SQLite. |
 | Alembic and seed | Passed | Fresh temporary SQLite database migrated to head and seeded with 36 employees, 15 brands, 4 pods, and 8 processes. |
 | TypeScript typecheck | Passed | `npm run typecheck`. |
 | ESLint | Passed | `npm run lint`. |
-| Vitest | Passed: 3 tests | Unauthenticated route plus roster calendar day detail and navigation behavior. |
+| Vitest | Passed: 4 tests | Unauthenticated route, roster calendar day detail/navigation, and date-window reoptimization submission behavior. |
 | Vite production build | Passed | `npm run build`; current local bundle built successfully. |
 | Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, comp-off workflow, and roster-calendar screen against a temporary seeded SQLite database. |
 | Supabase schema/RLS | Applied | Dedicated project has the schema, seed, RLS and Auth hook; Supabase security advisor returned no findings. |
@@ -45,4 +45,4 @@ The E2E configuration starts the API and Vite server and defaults to a local Pos
 
 ## Coverage limits
 
-The current E2E suite is a single manager navigation smoke flow. Automated tests do not yet cover a real CP-SAT solve, all five user roles end-to-end, the complete approval/publish lifecycle, PostgreSQL-backed API behavior in the deployed Render service, or live Supabase Auth. Deploy the latest source and configure Render's database URI before recording those as verified.
+The current E2E suite is a single manager navigation smoke flow. Automated tests do not yet cover a real CP-SAT solve (including the new date-window solver constraints), all five user roles end-to-end, the complete approval/publish lifecycle, PostgreSQL-backed API behavior in the deployed Render service, or live Supabase Auth. Deploy the latest source and configure Render's database URI before recording those as verified.

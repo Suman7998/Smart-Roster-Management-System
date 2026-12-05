@@ -16,6 +16,7 @@ The Render API service is provisioned at [smart-roster-api-xsch.onrender.com](ht
 - Multiple processes per brand, employees shared across brands, process skill eligibility, assignment capacity checks, effective dates, and configurable time zones.
 - CP-SAT hard constraints for employee status, skills, assignments, operating calendars, holidays, approved leave, mandatory unavailability, weekly off days, rest periods, shift overlap, and weekly hours.
 - Weighted soft costs for preferred off days, preferred shifts, staffing minimization, and workload balance.
+- Manager-controlled date-window reoptimization creates a new version, preserves assignments outside the chosen range, accounts for preserved shifts in rest and weekly-hour constraints, and offers a full-month fallback when local changes remain infeasible.
 - Independent coverage, eligibility, leave, weekly off, shift overlap, and minimum-rest validation. A roster with unresolved critical or error findings cannot be submitted or published.
 - Draft versioning and comparison, manual add/change/remove assignment paths, two-stage approval records, publication checks, audit records, CSV/XLSX/PDF exports, and workload reporting.
 - React and TypeScript interface with authenticated routes, server state caching, responsive navigation, editable directories and assignments, coverage/calendar setup, leave and comp-off review, availability and holiday entry, roster generation, an interactive monthly roster calendar, conflict display, version comparison, workload reporting, and notifications.

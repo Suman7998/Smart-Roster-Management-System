@@ -7,6 +7,8 @@ import { useAuth } from './auth'
 import ConfigurationPage from './ConfigurationPage'
 import UserManagementPage from './UserManagementPage'
 import RosterCalendar from './RosterCalendar'
+import RosterReoptimizationPanel from './RosterReoptimizationPanel'
+import './roster-reoptimization.css'
 
 type Dashboard = { employees: number; brands: number; processes: number; pods: number; pending_leaves: number; latest_roster: { id: string; version_id: string; status: string; validation: { critical_count: number } } | null }
 type Item = Record<string, unknown> & { id: string }
@@ -22,7 +24,7 @@ type CompOffRecord = { id: string; employee_id: string; earned_date: string; req
 type AvailabilityRecord = { id: string; employee_id: string; date: string; status: string; reason: string; mandatory: boolean }
 type HolidayRecord = { id: string; name: string; date: string; region: string; applies_to: string[] }
 type ShiftRecord = { id: string; name: string }
-type RosterData = { id: string; year: number; month: number; status: string; pending_approval_stage?: string | null; version: { id: string; version_number: number; solver_status: string; validation: { valid: boolean; critical_count: number; conflicts: Array<Record<string, unknown>> } }; assignments: RosterAssignmentRecord[] }
+type RosterData = { id: string; name: string; year: number; month: number; status: string; pending_approval_stage?: string | null; version: { id: string; version_number: number; solver_status: string; validation: { valid: boolean; critical_count: number; conflicts: Array<Record<string, unknown>> } }; assignments: RosterAssignmentRecord[] }
 type RosterVersionOption = { id: string; version_number: number; solver_status: string; created_at: string }
 type ComparedAssignment = { employee: string | null; brand: string | null; process: string | null; date: string; shift: string | null }
 type RosterComparison = { summary: { added: number; removed: number; modified: number }; added: ComparedAssignment[]; removed: ComparedAssignment[]; modified: Array<{ before: ComparedAssignment; after: ComparedAssignment }> }
@@ -281,6 +283,18 @@ function RosterPage() {
     try { setComparison(await api<RosterComparison>(`/rosters/${roster.id}/compare?left_version_id=${encodeURIComponent(left)}&right_version_id=${encodeURIComponent(right)}`)) }
     catch (cause) { setError((cause as Error).message) }
   }
+  const reloadRosterVersion = async (versionId: string) => {
+    if (!roster) return
+    const rosterId = roster.id
+    setRoster(await api<RosterData>(`/rosters/${rosterId}?version_id=${encodeURIComponent(versionId)}`))
+    await qc.invalidateQueries({ queryKey: ['roster-versions', rosterId] })
+    await qc.invalidateQueries({ queryKey: ['rosters'] })
+  }
+  const reoptimizeWholeMonth = async () => {
+    if (!roster) return
+    const result = await post('/rosters/generate', { year: roster.year, month: roster.month, name: roster.name, time_limit_seconds: 30 }) as { version_id: string }
+    await reloadRosterVersion(result.version_id)
+  }
   const editAssignment = async (payload: { employee_id: string; brand_process_id: string; shift_id: string; date: string; action: 'add' | 'remove' | 'update'; assignment_id?: string }) => {
     if (!roster) return
     setError('')
@@ -327,6 +341,7 @@ function RosterPage() {
     {canManage && <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>}
     {error && <div className="error-banner">{error}</div>}
     <RosterCalendar year={year} month={month} assignments={rows} conflicts={roster?.version.validation?.conflicts || []} employees={calendarEmployees} leaves={leaves} holidays={holidays} shifts={shifts || []} shiftFilter={shiftFilter} onShiftFilter={setShiftFilter} statusFilter={calendarStatus} onStatusFilter={setCalendarStatus} onPreviousMonth={() => navigateRosterMonth(-1)} onNextMonth={() => navigateRosterMonth(1)} hasRoster={Boolean(roster)} />
+    {roster && canManage && <RosterReoptimizationPanel key={`${roster.id}-${roster.year}-${roster.month}`} rosterId={roster.id} baseVersionId={roster.version.id} year={roster.year} month={roster.month} onComplete={reloadRosterVersion} onFullMonthFallback={reoptimizeWholeMonth} />}
     {roster && <><div className="roster-summary"><div className="summary-status"><div className={`status-orb ${roster.version.validation?.valid ? 'orb-good' : 'orb-warn'}`}>{roster.version.validation?.valid ? <CheckCircle2 size={20} /> : <Clock3 size={20} />}</div><div><b>{roster.version.solver_status} · Version {roster.version.version_number}</b><span>{roster.version.validation?.valid ? 'Independent validation passed.' : `${roster.version.validation?.critical_count ?? 0} critical issues need review.`}</span></div></div><span className="status-tag tag-grey">{roster.status}</span></div>
       <div className="card directory-card"><div className="directory-tools"><div><b>Review and approvals</b><span>Critical validation findings block submission and publication.</span></div><div className="tool-actions">{canManage && roster.status === 'draft' && <button className="btn btn-primary" disabled={!roster.version.validation?.valid} onClick={() => void approveRoster('submit')}>Submit for approval</button>}{canApprove && roster.status === 'pending_approval' && <><input aria-label="Approval comment" placeholder="Comment (required for rejection)" value={approvalComment} onChange={e => setApprovalComment(e.target.value)} /><button className="btn btn-outline" onClick={() => void approveRoster('rejected')}>Return with comment</button><button className="btn btn-primary" onClick={() => void approveRoster('approved')}>Approve stage</button></>}{canManage && roster.status === 'approved' && <button className="btn btn-primary" onClick={() => void approveRoster('publish')}>Publish roster</button>}</div></div></div>
       {canManage && roster.status === 'draft' && <div className="card create-card" id="roster-edit-form"><div className="card-head"><div><div className="eyebrow">MANUAL REVISION</div><h3>{editForm.action === 'update' ? 'Change an assignment' : 'Add a coverage assignment'}</h3></div><span className="helper-note">Saving a change creates a new version and reruns independent validation.</span></div><form className="record-form" onSubmit={e => { e.preventDefault(); void editAssignment({ ...editForm, assignment_id: editForm.assignment_id || undefined }) }}><label>Employee<select required value={editForm.employee_id} onChange={e => setEditForm(x => ({ ...x, employee_id: e.target.value }))}><option value="">Choose employee</option>{employees?.items.map(x => <option key={x.id} value={x.id}>{String(x.full_name)} · {String(x.employee_code)}</option>)}</select></label><label>Brand · process<select required value={editForm.brand_process_id} onChange={e => setEditForm(x => ({ ...x, brand_process_id: e.target.value }))}><option value="">Choose brand process</option>{relations?.map(x => <option key={x.id} value={x.id}>{x.brand?.name} · {x.process?.name}</option>)}</select></label><label>Shift<select required value={editForm.shift_id} onChange={e => setEditForm(x => ({ ...x, shift_id: e.target.value }))}><option value="">Choose shift</option>{shifts?.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Date<input required type="date" min={`${roster.year}-${String(roster.month).padStart(2, '0')}-01`} max={`${roster.year}-${String(roster.month).padStart(2, '0')}-${new Date(roster.year, roster.month, 0).getDate()}`} value={editForm.date} onChange={e => setEditForm(x => ({ ...x, date: e.target.value }))} /></label><div className="form-actions"><button className="btn btn-primary"><Plus size={15} /> {editForm.action === 'update' ? 'Save changes' : 'Add assignment'}</button>{editForm.action === 'update' && <button type="button" className="btn btn-secondary" onClick={() => setEditForm({ employee_id: '', brand_process_id: '', shift_id: '', date: '', action: 'add', assignment_id: '' })}>Cancel</button>}</div></form></div>}

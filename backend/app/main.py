@@ -51,6 +51,7 @@ from app.schemas import (
     ProcessInput,
     RosterEditInput,
     RosterGenerateInput,
+    RosterReoptimizeInput,
     ShiftInput,
     UserProfileInput,
 )
@@ -1092,6 +1093,49 @@ def list_rosters(db: Session = Depends(get_db), user: UserProfile = Depends(curr
 def roster_generate(payload: RosterGenerateInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
     try:
         return generate_month(db, user.organization_id, payload, user.id)
+    except Exception:
+        db.rollback()
+        raise
+
+
+@app.post("/api/rosters/{roster_id}/reoptimize")
+def roster_reoptimize(roster_id: str, payload: RosterReoptimizeInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
+    roster = db.get(Roster, roster_id)
+    base_version = db.get(RosterVersion, payload.base_version_id)
+    if not roster or roster.organization_id != user.organization_id or not base_version or base_version.roster_id != roster.id:
+        raise HTTPException(404, "Roster version was not found")
+    first = date(roster.year, roster.month, 1)
+    next_month = date(roster.year + (roster.month == 12), roster.month % 12 + 1, 1)
+    last = date.fromordinal(next_month.toordinal() - 1)
+    if payload.start_date < first or payload.end_date > last or payload.start_date > payload.end_date:
+        raise HTTPException(422, "Reoptimization dates must be an ordered range within the roster month")
+    request = RosterGenerateInput(
+        year=roster.year,
+        month=roster.month,
+        name=roster.name,
+        time_limit_seconds=payload.time_limit_seconds,
+    )
+    try:
+        result = generate_month(
+            db,
+            user.organization_id,
+            request,
+            user.id,
+            baseline_version_id=base_version.id,
+            affected_start=payload.start_date,
+            affected_end=payload.end_date,
+        )
+        result["reoptimization"] = {
+            "base_version_id": base_version.id,
+            "affected_start": payload.start_date.isoformat(),
+            "affected_end": payload.end_date.isoformat(),
+            "preserved_assignment_count": result.get("preserved_assignment_count", 0),
+        }
+        result["full_month_fallback_available"] = (
+            result["solver_status"] not in {"OPTIMAL", "FEASIBLE"}
+            or not result.get("validation", {}).get("valid", False)
+        )
+        return result
     except Exception:
         db.rollback()
         raise
