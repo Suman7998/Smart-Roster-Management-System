@@ -1,0 +1,3 @@
+.configuration-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}.configuration-grid>*{min-width:0}.configuration-grid .create-card,.configuration-grid .directory-card{margin:0}.configuration-grid .record-form{grid-template-columns:repeat(2,minmax(0,1fr))}.configuration-grid .record-form small{color:#989bad;font-size:9px;font-weight:400}.rule-list{display:flex;flex-wrap:wrap;gap:7px;padding:10px 14px;border-top:1px solid #f1f1f5}.success-banner{border:1px solid #d5ecdf;background:#f2fbf6;color:#267c5d;border-radius:7px;padding:9px 11px;font-size:10px;margin:7px 0}
+@media(max-width:900px){.configuration-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.configuration-grid .record-form{grid-template-columns:1fr}}

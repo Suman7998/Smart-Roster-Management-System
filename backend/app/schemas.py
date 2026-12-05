@@ -1,5 +1,5 @@
 from datetime import date as DateValue, time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,14 @@ class ReadModel(BaseModel):
 class LoginInput(BaseModel):
     email: str
     password: str = Field(min_length=8, max_length=128)
+
+
+class UserProfileInput(BaseModel):
+    auth_user_id: str = Field(min_length=36, max_length=36)
+    email: str = Field(min_length=3, max_length=255)
+    full_name: str = Field(min_length=2, max_length=160)
+    role: Literal["super_admin", "operations_manager", "pod_lead", "employee", "read_only_viewer"] = "read_only_viewer"
+    employee_id: str | None = None
 
 
 class EmployeeInput(BaseModel):

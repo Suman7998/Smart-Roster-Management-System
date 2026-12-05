@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 const apiUrl = process.env.VITE_API_URL || "http://127.0.0.1:8000/api";
 const apiOrigin = apiUrl.replace(/\/api\/?$/, "");
+const python = process.env.ROSTER_PYTHON || "python";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -16,7 +17,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000",
+      command: `"${python}" -m uvicorn app.main:app --host 127.0.0.1 --port 8000`,
       cwd: "../backend",
       url: `${apiOrigin}/health`,
       reuseExistingServer: !process.env.CI,

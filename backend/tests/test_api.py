@@ -14,6 +14,7 @@ from app.models import (
     Brand,
     BrandProcess,
     Employee,
+    EmployeeAssignment,
     Organization,
     Pod,
     Process,
@@ -87,14 +88,24 @@ def test_roster_detail_includes_employee_pod_scope(api_client):
         db.add_all([employee, brand, process, shift])
         db.flush()
         relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+        db.add(relation)
+        db.flush()
+        link = EmployeeAssignment(employee_id=employee.id, brand_process_id=relation.id, effective_start=date(2026, 1, 1), allocation_percent=100)
         roster = Roster(organization_id=org.id, name="API roster", year=2026, month=12, status="draft")
-        db.add_all([relation, roster])
+        db.add_all([link, roster])
         db.flush()
         version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
-        db.add(version)
+        replacement_shift = Shift(organization_id=org.id, code="API-S2", name="API Shift 2", start_time=time(12), end_time=time(20))
+        next_version = RosterVersion(roster_id=roster.id, version_number=2, solver_status="MANUAL", validation={"valid": True})
+        db.add_all([version, replacement_shift, next_version])
         db.flush()
         db.add(RosterAssignment(roster_version_id=version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id))
-        roster_id, version_id = roster.id, version.id
+        db.add(RosterAssignment(roster_version_id=next_version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=replacement_shift.id))
+        db.flush()
+        latest_assignment = db.query(RosterAssignment).filter_by(roster_version_id=next_version.id).one()
+        latest_assignment_id = latest_assignment.id
+        roster_id, version_id, next_version_id = roster.id, version.id, next_version.id
+        employee_id, relation_id, original_shift_id = employee.id, relation.id, shift.id
         db.commit()
 
     response = client.get(
@@ -104,40 +115,187 @@ def test_roster_detail_includes_employee_pod_scope(api_client):
     assert response.status_code == 200
     assert response.json()["assignments"][0]["pod"]["name"] == "API Pod"
 
+    versions = client.get(f"/api/rosters/{roster_id}/versions", headers={"Authorization": f"Bearer {token}"})
+    assert versions.status_code == 200
+    assert [row["version_number"] for row in versions.json()] == [2, 1]
+    compared = client.get(
+        f"/api/rosters/{roster_id}/compare",
+        params={"left_version_id": version_id, "right_version_id": next_version_id},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert compared.status_code == 200
+    assert compared.json()["summary"] == {"added": 0, "removed": 0, "modified": 1}
+    assert compared.json()["modified"][0]["before"]["shift"] == "API Shift"
+    assert compared.json()["modified"][0]["after"]["shift"] == "API Shift 2"
 
-def test_leave_and_comp_off_approval_update_availability(api_client):
+    changed = client.post(
+        f"/api/rosters/{roster_id}/edit",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"employee_id": employee_id, "brand_process_id": relation_id, "shift_id": original_shift_id, "date": "2026-12-01", "action": "update", "assignment_id": latest_assignment_id},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["version_number"] == 3
+    updated_comparison = client.get(
+        f"/api/rosters/{roster_id}/compare",
+        params={"left_version_id": next_version_id, "right_version_id": changed.json()["version_id"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert updated_comparison.json()["summary"] == {"added": 0, "removed": 0, "modified": 1}
+    assert updated_comparison.json()["modified"][0]["after"]["shift"] == "API Shift"
+
+
+def test_employee_can_only_read_their_published_roster(api_client):
     client, token = api_client
     headers = {"Authorization": f"Bearer {token}"}
-    employee = client.post("/api/employees", headers=headers, json={
-        "employee_code": "API-001",
-        "full_name": "API Employee",
-        "email": "api-employee@example.test",
-    }).json()
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        own = Employee(organization_id=org.id, employee_code="SELF-1", full_name="Self Employee", email="self@example.test")
+        other = Employee(organization_id=org.id, employee_code="OTHER-1", full_name="Other Employee", email="other@example.test")
+        brand = Brand(organization_id=org.id, code="SELF-B", name="Self Brand")
+        process = Process(organization_id=org.id, code="SELF-P", name="Self Process")
+        shift = Shift(organization_id=org.id, code="SELF-S", name="Self Shift", start_time=time(9), end_time=time(17))
+        db.add_all([own, other, brand, process, shift])
+        db.flush()
+        relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+        published = Roster(organization_id=org.id, name="Published", year=2026, month=12, status="published")
+        draft = Roster(organization_id=org.id, name="Draft", year=2027, month=1, status="draft")
+        db.add_all([relation, published, draft])
+        db.flush()
+        published_version = RosterVersion(roster_id=published.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        draft_version = RosterVersion(roster_id=draft.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        profile = UserProfile(organization_id=org.id, email="self@example.test", full_name="Self Employee", role="employee", employee_id=own.id, active=True)
+        db.add_all([published_version, draft_version, profile])
+        db.flush()
+        db.add_all([
+            RosterAssignment(roster_version_id=published_version.id, employee_id=own.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id),
+            RosterAssignment(roster_version_id=published_version.id, employee_id=other.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id),
+            RosterAssignment(roster_version_id=draft_version.id, employee_id=own.id, brand_process_id=relation.id, date=date(2027, 1, 1), shift_id=shift.id),
+        ])
+        db.commit()
+        profile_id, own_id, other_id, published_id = profile.id, own.id, other.id, published.id
+        employee_token = issue_local_token(profile)
 
-    leave = client.post("/api/leaves", headers=headers, json={
-        "employee_id": employee["id"],
-        "leave_type": "planned",
-        "start_date": "2026-12-20",
-        "end_date": "2026-12-20",
-        "reason": "Test leave",
-    }).json()
-    approved_leave = client.post(f"/api/leaves/{leave['id']}/decision", headers=headers, json={"values": {"status": "approved"}})
-    assert approved_leave.status_code == 200
-    assert approved_leave.json()["status"] == "approved"
+    employee_headers = {"Authorization": f"Bearer {employee_token}"}
+    employees = client.get("/api/employees", headers=employee_headers)
+    assert [row["id"] for row in employees.json()["items"]] == [own_id]
+    assert client.get(f"/api/employees/{other_id}", headers=employee_headers).status_code == 404
+    rosters = client.get("/api/rosters", headers=employee_headers)
+    assert [row["id"] for row in rosters.json()] == [published_id]
+    detail = client.get(f"/api/rosters/{published_id}", headers=employee_headers)
+    assert detail.status_code == 200
+    assert [row["employee_id"] for row in detail.json()["assignments"]] == [own_id]
 
-    comp_off = client.post("/api/comp-offs", headers=headers, json={"values": {
-        "employee_id": employee["id"],
-        "earned_date": "2026-12-01",
-        "requested_date": "2026-12-21",
-        "reason": "Test comp-off",
-    }})
-    assert comp_off.status_code == 200
-    decision = client.post(f"/api/comp-offs/{comp_off.json()['id']}/decision", headers=headers, json={"values": {"status": "approved"}})
-    assert decision.status_code == 200
-    assert decision.json()["status"] == "approved"
-    availability = client.get(f"/api/availability?employee_id={employee['id']}", headers=headers)
-    assert availability.status_code == 200
-    assert any(x["date"] == "2026-12-21" and x["status"] == "comp_off" for x in availability.json())
+
+def test_pod_lead_can_only_read_their_pod_assignments(api_client):
+    client, _ = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        lead = Employee(organization_id=org.id, employee_code="LEAD-1", full_name="Pod Lead", email="lead@example.test")
+        other_lead = Employee(organization_id=org.id, employee_code="LEAD-2", full_name="Other Lead", email="other-lead@example.test")
+        db.add_all([lead, other_lead])
+        db.flush()
+        pod = Pod(organization_id=org.id, code="LEAD-POD", name="Lead Pod", lead_employee_id=lead.id)
+        other_pod = Pod(organization_id=org.id, code="OTHER-POD", name="Other Pod", lead_employee_id=other_lead.id)
+        db.add_all([pod, other_pod])
+        db.flush()
+        member = Employee(organization_id=org.id, employee_code="MEMBER-1", full_name="Pod Member", email="member@example.test", pod_id=pod.id)
+        outsider = Employee(organization_id=org.id, employee_code="MEMBER-2", full_name="Other Member", email="outsider@example.test", pod_id=other_pod.id)
+        brand = Brand(organization_id=org.id, code="LEAD-B", name="Lead Brand")
+        process = Process(organization_id=org.id, code="LEAD-P", name="Lead Process")
+        shift = Shift(organization_id=org.id, code="LEAD-S", name="Lead Shift", start_time=time(9), end_time=time(17))
+        db.add_all([member, outsider, brand, process, shift])
+        db.flush()
+        relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+        roster = Roster(organization_id=org.id, name="Pod Review", year=2026, month=12, status="pending_approval")
+        profile = UserProfile(organization_id=org.id, email="lead@example.test", full_name="Pod Lead", role="pod_lead", employee_id=lead.id, active=True)
+        db.add_all([relation, roster, profile])
+        db.flush()
+        version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        db.add(version)
+        db.flush()
+        db.add_all([
+            RosterAssignment(roster_version_id=version.id, employee_id=member.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id),
+            RosterAssignment(roster_version_id=version.id, employee_id=outsider.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id),
+        ])
+        db.commit()
+        roster_id, member_id, outsider_id = roster.id, member.id, outsider.id
+        lead_token = issue_local_token(profile)
+
+    lead_headers = {"Authorization": f"Bearer {lead_token}"}
+    employees = client.get("/api/employees", headers=lead_headers)
+    assert [row["id"] for row in employees.json()["items"]] == [member_id]
+    detail = client.get(f"/api/rosters/{roster_id}", headers=lead_headers)
+    assert detail.status_code == 200
+    assert [row["employee_id"] for row in detail.json()["assignments"]] == [member_id]
+    assert client.get(f"/api/employees/{outsider_id}", headers=lead_headers).status_code == 404
+
+
+def test_manager_can_configure_shift_coverage_and_calendar_exceptions(api_client):
+    client, token = api_client
+    headers = {"Authorization": f"Bearer {token}"}
+    brand = client.post("/api/brands", headers=headers, json={"code": "CFG-B", "name": "Config Brand", "calendar_days": [0, 1, 2, 3, 4]}).json()
+    process = client.post("/api/processes", headers=headers, json={"code": "CFG-P", "name": "Config Process", "required_skills": ["support"]}).json()
+    shift_response = client.post("/api/shifts", headers=headers, json={"code": "CFG-S", "name": "Config Shift", "start_time": "09:00", "end_time": "17:00", "break_minutes": 60})
+    assert shift_response.status_code == 200
+    shift = shift_response.json()
+    assert shift["duration_hours"] == 7
+    relation_response = client.post("/api/brand-processes", headers=headers, json={"brand_id": brand["id"], "process_id": process["id"], "calendar_days": [0, 1, 2, 3, 4], "default_shift_id": shift["id"]})
+    assert relation_response.status_code == 200
+    relation = relation_response.json()
+
+    coverage = client.post("/api/coverage-requirements", headers=headers, json={"brand_process_id": relation["id"], "weekday": 0, "min_staff": 2, "max_staff": 4, "shift_id": shift["id"]})
+    assert coverage.status_code == 200
+    assert coverage.json()["min_staff"] == 2
+    updated = client.patch(f"/api/coverage-requirements/{coverage.json()['id']}", headers=headers, json={"values": {"min_staff": 3}})
+    assert updated.status_code == 200
+    assert updated.json()["min_staff"] == 3
+
+    exception = client.post("/api/calendar-exceptions", headers=headers, json={"values": {"brand_process_id": relation["id"], "date": "2026-12-25", "is_open": True, "min_staff": 1, "shift_id": shift["id"], "approved": True}})
+    assert exception.status_code == 200
+    exceptions = client.get("/api/calendar-exceptions", headers=headers)
+    assert any(row["date"] == "2026-12-25" and row["approved"] for row in exceptions.json())
+
+    updated_shift = client.patch(f"/api/shifts/{shift['id']}", headers=headers, json={"values": {"start_time": "10:00", "break_minutes": 30}})
+    assert updated_shift.status_code == 200
+    assert updated_shift.json()["duration_hours"] == 6.5
+    assert client.patch(f"/api/shifts/{shift['id']}", headers=headers, json={"values": {"break_minutes": 500}}).status_code == 422
+
+
+def test_read_only_viewer_can_read_published_rosters_but_not_staff_directory(api_client):
+    client, _ = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        employee = Employee(organization_id=org.id, employee_code="VIEW-1", full_name="Rostered Employee", email="viewed@example.test")
+        brand = Brand(organization_id=org.id, code="VIEW-B", name="Viewer Brand")
+        process = Process(organization_id=org.id, code="VIEW-P", name="Viewer Process")
+        shift = Shift(organization_id=org.id, code="VIEW-S", name="Viewer Shift", start_time=time(9), end_time=time(17))
+        db.add_all([employee, brand, process, shift])
+        db.flush()
+        relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+        published = Roster(organization_id=org.id, name="Published for viewer", year=2026, month=12, status="published")
+        draft = Roster(organization_id=org.id, name="Draft hidden from viewer", year=2027, month=1, status="draft")
+        db.add_all([relation, published, draft])
+        db.flush()
+        published_version = RosterVersion(roster_id=published.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        draft_version = RosterVersion(roster_id=draft.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True})
+        profile = UserProfile(organization_id=org.id, email="viewer@example.test", full_name="Read Only", role="read_only_viewer", active=True)
+        db.add_all([published_version, draft_version, profile])
+        db.flush()
+        db.add_all([
+            RosterAssignment(roster_version_id=published_version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id),
+            RosterAssignment(roster_version_id=draft_version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2027, 1, 1), shift_id=shift.id),
+        ])
+        db.commit()
+        published_id, employee_id = published.id, employee.id
+        viewer_token = issue_local_token(profile)
+
+    headers = {"Authorization": f"Bearer {viewer_token}"}
+    assert client.get("/api/employees", headers=headers).json()["items"] == []
+    rosters = client.get("/api/rosters", headers=headers)
+    assert [row["id"] for row in rosters.json()] == [published_id]
+    detail = client.get(f"/api/rosters/{published_id}", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["assignments"][0]["employee_id"] == employee_id
 
 
 def test_leave_and_comp_off_approval_update_availability(api_client):

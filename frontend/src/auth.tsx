@@ -3,7 +3,7 @@ import { createClient, type Session } from '@supabase/supabase-js'
 import { api, getToken, post, setToken, useSupabase } from './api'
 
 export type User = { id: string; email: string; full_name: string; role: string; employee_id: string | null; organization_id: string }
-type AuthValue = { user: User | null; ready: boolean; error: string; signIn: (email: string, password: string) => Promise<void>; signOut: () => Promise<void>; resetPassword: (email: string) => Promise<void> }
+type AuthValue = { user: User | null; ready: boolean; error: string; recovery: boolean; signIn: (email: string, password: string) => Promise<void>; signOut: () => Promise<void>; resetPassword: (email: string) => Promise<void>; updatePassword: (password: string) => Promise<void> }
 const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -14,6 +14,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [ready, setReady] = useState(() => !config && !getToken())
   const [error, setError] = useState('')
+  const [recovery, setRecovery] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('recovery') === '1')
 
   useEffect(() => {
     let mounted = true
@@ -25,6 +26,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setToken(null)
         if (mounted) setUser(null)
+      } finally {
+        if (mounted) setReady(true)
       }
     }
     if (supabase) {
@@ -32,7 +35,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data.session) void loadProfile(data.session.access_token)
         else setReady(true)
       })
-      const { data: listener } = supabase.auth.onAuthStateChange((_event, session: Session | null) => {
+      const { data: listener } = supabase.auth.onAuthStateChange((event, session: Session | null) => {
+        if (event === 'PASSWORD_RECOVERY') setRecovery(true)
         if (session) {
           setToken(session.access_token)
           void loadProfile(session.access_token)
@@ -76,10 +80,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
   const resetPassword = async (email: string) => {
     if (!supabase) throw new Error('Password recovery email requires Supabase Auth configuration. No email provider is configured for local development.')
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` })
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login?recovery=1` })
     if (resetError) throw resetError
   }
-  return <AuthContext.Provider value={{ user, ready, error, signIn, signOut, resetPassword }}>{children}</AuthContext.Provider>
+  const updatePassword = async (password: string) => {
+    if (!supabase) throw new Error('Password recovery requires Supabase Auth.')
+    const { error: updateError } = await supabase.auth.updateUser({ password })
+    if (updateError) throw updateError
+    setRecovery(false)
+    window.history.replaceState({}, '', '/login')
+  }
+  return <AuthContext.Provider value={{ user, ready, error, recovery, signIn, signOut, resetPassword, updatePassword }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {

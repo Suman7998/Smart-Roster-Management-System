@@ -1,36 +1,89 @@
 # Deployment
 
-## Current state
+## Live resources and verified state
 
-The GitHub repository is [Suman7998/Smart-Roster-Management-System](https://github.com/Suman7998/Smart-Roster-Management-System). A dedicated Supabase project is active in Mumbai (`ap-south-1`) at `https://kmbzujdhxmvwugoyaklx.supabase.co`. Its schema, organization RLS policies, trusted Auth hook function and permissions, FK indexes, and fictional demo seed are applied and verified; the Supabase security advisor is clear. The project estimate was confirmed at $0/month. The Auth hook still needs to be selected in Supabase Auth settings. The existing Supabase project `CIL` and Vercel project `cyberpulse-ai` were not reused. No app-specific Vercel project or Render service has been deployed, and the app has no public URL.
+| Component | Resource | State |
+| --- | --- | --- |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Connected repository; latest local changes still need to be pushed. |
+| Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, migrations, RLS, demo seed and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor reported no findings. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public page responds. A newer source deployment is still required after the current changes are pushed. |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | Service exists on the free plan in Singapore. It is unhealthy because `DATABASE_URL` is blank. |
 
-The API still needs the Supabase Postgres connection string configured as a Render secret. A production user must be created in Supabase Auth and mapped to the existing demo organization through `user_profiles`. The frontend needs Vercel environment variables for its API URL and Supabase publishable key. No private database credential has been added to the repository. Render is set to its free web plan to avoid provisioning an unconfirmed recurring charge; that plan may sleep when idle and has limited resources.
+The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The public frontend must not be treated as an operational production app until the API database connection is configured and a production Auth user is provisioned.
 
-## Supabase
+## Supabase Auth settings
 
-1. The project schema and seed are already applied. Select `public.custom_access_token_hook` as the Custom Access Token Hook in [Supabase Auth Hooks](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx/auth/hooks).
-2. In the Supabase Dashboard **Connect** dialog, copy the Postgres session-pooler string and enter it only as the Render service's `DATABASE_URL`. If the database password is unknown, reset it through Database Settings; never paste it into Git or the browser frontend.
-3. Set `SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co` and `AUTH_MODE=supabase` on the API service. Token verification uses the project's JWKS endpoint.
-4. The Render build runs Alembic. The initial migration verifies and adopts the existing full Supabase schema, then the index migration runs; it fails closed if an existing schema is incomplete.
-5. Create a Supabase Auth user, then set `user_profiles.id` to that Auth user UUID and associate the user with the seeded organization. Assign a manager role only to the intended manager account.
-6. In Supabase Auth URL settings, add the deployed Vercel URL and password-reset redirect.
+The project Auth hook is enabled as **Customize Access Token (JWT) Claims** using `public.custom_access_token_hook`. Auth URL configuration is saved:
+
+- Site URL: `https://smart-roster-management-system-ten.vercel.app`
+- Redirects: the site root and `/login?recovery=1` on that domain.
+
+The SQL schema, RLS policies, organization claim hook function, foreign-key indexes and fictional demo seed are already applied. The existing sample organization ID is `7090cc0d-f64d-4d2c-aa42-ce7af28ee034`.
+
+### Connect Render to Supabase
+
+1. Open the [Render service settings](https://dashboard.render.com/web/srv-dca4m76k1f9s738p1o60).
+2. In Supabase's **Connect** dialog, copy the PostgreSQL **session pooler** URI. If the database password is unknown, reset it in Supabase Database Settings before copying the URI.
+3. Save the full URI as Render's `DATABASE_URL` secret. Enter it directly in Render; do not put the password in this repository, Vercel, or chat.
+4. Confirm `SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`, `AUTH_MODE=supabase`, `SECRET_KEY`, and `FRONTEND_ORIGINS` remain set in Render. Add the Vercel origin to `FRONTEND_ORIGINS` if it is absent.
+5. Saving the database URI triggers a deployment. The build runs Alembic; the initial migration adopts the already provisioned schema and the index migration verifies required indexes. Confirm `/health` returns `{"status":"ok","database":"connected"}` and `/docs` loads.
+
+`DATABASE_URL` is the one required production value not available to the deployment agent. Render's environment variable is present but empty, which is why the service currently fails health checks.
+
+### Create the first production user
+
+Create an email/password account in Supabase **Authentication → Users**. Then run this SQL in the Supabase SQL Editor, replacing the placeholder with that account's email. This maps that Auth UUID to the existing organization as the initial super admin; do not reuse the local demo password.
+
+```sql
+insert into public.user_profiles
+  (id, organization_id, email, full_name, role, employee_id, password_hash, active)
+select u.id,
+       '7090cc0d-f64d-4d2c-aa42-ce7af28ee034'::uuid,
+       u.email,
+       coalesce(nullif(u.raw_user_meta_data->>'full_name', ''), u.email),
+       'super_admin', null, null, true
+from auth.users u
+where lower(u.email) = lower('<AUTH_USER_EMAIL>')
+on conflict (id) do update set
+  organization_id = excluded.organization_id,
+  email = excluded.email,
+  full_name = excluded.full_name,
+  role = 'super_admin',
+  active = true;
+```
+
+Then sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. No production Auth user exists yet, so those live workflows have not been exercised.
 
 ## Render API
 
-Use `backend/render.yaml` as the Render Blueprint file. It sets `backend/` as the service root, starts on the free plan, and runs Alembic before startup. Configure `DATABASE_URL` and `FRONTEND_ORIGINS`; set `SUPABASE_URL` to the public project URL. Keep local login disabled with `AUTH_MODE=supabase`. The API verifies Supabase asymmetric signing keys through its JWKS endpoint; do not set a legacy JWT secret. Confirm `/health`, OpenAPI, and authenticated API calls after deployment. Free instances can spin down while idle, so their first request may be delayed.
+Render service: `smart-roster-api-xsch.onrender.com` (`srv-dca4m76k1f9s738p1o60`), workspace `Suman`, branch `main`, root directory `backend`, free instance, automatic deploy on push. Configuration is in `backend/render.yaml`. Keep `AUTH_MODE=supabase`; local demo login is for development only. Do not set a legacy JWT secret: API verification uses Supabase JWKS.
+
+After `DATABASE_URL` is saved, check:
+
+- `https://smart-roster-api-xsch.onrender.com/health`
+- `https://smart-roster-api-xsch.onrender.com/docs`
+- Authenticated requests with a real Supabase session.
+
+The free service may sleep when idle and has limited CPU/memory. The roster-generation endpoint currently solves synchronously, so larger production workloads may require a paid persistent worker plan and queue.
 
 ## Vercel frontend
 
-Set the Vercel project's Root Directory to `frontend/`; its `vercel.json` builds the Vite app and rewrites client routes. Set `VITE_API_URL=https://<actual-api-host>/api`, `VITE_SUPABASE_URL`, and the Supabase publishable key in `VITE_SUPABASE_ANON_KEY`. Add the Vercel domain to API CORS and Supabase Auth redirect settings. The publishable key is designed for browser use; never add a service role or database secret to Vercel's `VITE_` variables.
+Vercel project `smart-roster-management-system` serves the [public site](https://smart-roster-management-system-ten.vercel.app). Its root is `frontend/`, with `frontend/vercel.json` handling the Vite build and client routes. Production settings must contain:
 
-## Verification before sharing
+- `VITE_API_URL=https://smart-roster-api-xsch.onrender.com/api`
+- `VITE_SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`
+- `VITE_SUPABASE_ANON_KEY` set to the Supabase publishable/anon key.
 
-Run migrations and the seed, sign in through Supabase, create and inspect a monthly draft, validate a gap, change availability, compare versions, export the roster, and verify publication rejects unresolved hard violations. Record the actual URLs only after testing them in a real browser.
+Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. Redeploy after pushing the latest frontend source, then verify the loaded JavaScript bundle corresponds to that deployment.
+
+## Local setup
+
+See the local steps in [README](../README.md). Local development uses PostgreSQL and local demo authentication; production uses Supabase Auth. Do not aim automated tests at the production tenant.
 
 ## Troubleshooting
 
-- `database unavailable`: inspect `DATABASE_URL`, pooler mode, IP/network allow-list, and Render logs.
-- `401` after Supabase login: confirm issuer URL, active signing keys/JWKS reachability, and matching `user_profiles.id`.
-- `403`: verify the server-side profile role and organization scope.
-- RLS returns no rows: verify the trusted organization JWT claim and policies; do not grant public access as a workaround.
-- `INFEASIBLE`: review coverage, skills, assignments, leave, weekly offs, shift rest, and weekly capacity in the validator output.
+- `database unavailable`: check Render `DATABASE_URL`, session-pooler URI format, password, and Render logs.
+- `401` after Supabase login: check the Supabase issuer/JWKS, enabled token hook, Auth session and matching `user_profiles.id`.
+- `403`: check the profile's active state, role and organization claim.
+- RLS returns no rows: verify that the trusted `organization_id` claim and policies are present; do not grant public access as a workaround.
+- `INFEASIBLE`: inspect coverage requirements, skills, effective assignments, leave, availability, weekly offs, rest and weekly capacity in the validator output.
