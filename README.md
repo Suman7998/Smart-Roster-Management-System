@@ -6,7 +6,7 @@ DataStraw Smart Roster is a full-stack workforce planning system for multi-brand
 
 The application includes FastAPI endpoints, SQLAlchemy 2 models and Alembic migration, PostgreSQL and Python demo seeds, a CP-SAT scheduling service, independent validation, Supabase JWT verification, local demo login, and responsive React pages backed by API calls. TypeScript checking, lint, the frontend unit test and production bundle, Python compilation, seven backend unit/API/seed tests, and a Playwright smoke flow pass in this workspace.
 
-No Supabase, GitHub, Vercel, or Render credentials were available, and the local Docker engine is unavailable. Backend unit/API tests and the Playwright login/dashboard/directory flow pass against isolated SQLite. PostgreSQL migration and SQL seed execution, Supabase authentication, actual CP-SAT solving, PostgreSQL-backed browser tests, and deployment remain unverified. Windows application control blocks the native OR-Tools runtime. See [docs/testing.md](docs/testing.md) and [docs/deployment.md](docs/deployment.md) for the exact verification state and remaining setup.
+The source is committed and pushed to [GitHub](https://github.com/Suman7998/Smart-Roster-Management-System). A production Supabase project has not been selected, and no app-specific Vercel or Render service has been created. Backend unit/API tests and the Playwright login/dashboard/directory/comp-off flow pass against isolated SQLite. PostgreSQL migration and SQL seed execution, Supabase authentication, actual CP-SAT solving, PostgreSQL-backed browser tests, and public deployment remain unverified. Windows application control blocks the native OR-Tools runtime. See [docs/testing.md](docs/testing.md) and [docs/deployment.md](docs/deployment.md) for exact verification state and remaining setup.
 
 ## Features
 
@@ -121,7 +121,7 @@ The validator re-queries database records and checks persisted assignments indep
 - The UI covers the primary workflows. Full edit/deactivate screens for all directories, calendar and coverage-policy configuration pages, incremental reoptimization, and pod/brand/process-specific roster calendar views remain incomplete.
 - Local demo authentication uses hashed passwords and signed development tokens. Production sign-in uses Supabase Auth; no Supabase project is connected in this workspace.
 - `database/rls.sql` expects a trusted `organization_id` claim. The project-specific Auth hook and production profile creation process must be configured with the actual Supabase project.
-- No public URL, GitHub repository, screenshots, or submission email recipient exists yet. Deployment values are intentionally blank rather than fabricated.
+- No public application URL exists yet. The GitHub repository and local screenshots are available; the submission email keeps a LinkedIn placeholder rather than inventing a profile URL. Deployment values are intentionally blank rather than fabricated.
 
 ## Documentation
 

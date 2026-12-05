@@ -13,16 +13,16 @@
 | Check | Result | Evidence / limitation |
 | --- | --- | --- |
 | Python `compileall` | Passed | Backend and seed sources compile. |
-| Backend pytest | Passed | 6 tests pass against isolated in-memory SQLite. A pure-Python SQLAlchemy source fallback was needed on this Windows host because application control blocked its installed native extension. |
+| Backend pytest | Passed | 7 tests pass against isolated in-memory SQLite. A pure-Python SQLAlchemy source fallback was needed on this Windows host because application control blocked its installed native extension. |
 | TypeScript typecheck | Passed | `tsc --noEmit`. |
 | Vitest | Passed | 1 frontend test passes. |
 | Vite production bundle | Passed | Production bundle builds using the WebAssembly Rollup/esbuild packages. |
 | ESLint | Passed | `npm run lint`. |
 | Dependency checks | Passed | `npm audit --omit=dev` found 0 vulnerabilities; Python `pip check` found no broken requirements. |
-| OR-Tools runtime / CP-SAT solve | Not run | Windows application control blocks the native solver dependencies; generation has not been exercised here. |
-| PostgreSQL migration, SQL seed, and API integration | Not run | Docker daemon is unavailable and no Supabase URL/credentials exist. API tests use SQLite, not PostgreSQL. |
+| OR-Tools runtime / CP-SAT solve | Not run | Windows application control blocks the native solver dependencies; a real solve has not been exercised here. |
+| PostgreSQL migration, SQL seed, and API integration | Not run | Docker daemon is unavailable and no production Supabase project is selected. API tests use SQLite, not PostgreSQL. |
 | Playwright browser E2E | Passed locally | Chromium smoke flow signs in, loads the dashboard, reads 36 seeded employees, and opens the comp-off screen using isolated SQLite. The PostgreSQL-backed CI version is configured but not run from this workspace. |
-| Deployment | Not run | No Supabase, GitHub, Vercel, or Render credentials were supplied. |
+| Deployment | Not run | The GitHub source repository is connected and pushed, but no app-specific Supabase database/auth project, Vercel project, or Render service has been configured. |
 
 The checks that ran successfully used:
 
