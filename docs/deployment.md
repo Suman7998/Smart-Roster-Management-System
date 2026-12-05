@@ -4,10 +4,10 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Connected repository; latest local changes still need to be pushed. |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Latest changes pushed to `main` at `b299807` (`feat: add interactive roster calendar`). |
 | Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, migrations, RLS, demo seed and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor reported no findings. |
-| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public page responds. A newer source deployment is still required after the current changes are pushed. |
-| API | [Render API](https://smart-roster-api-xsch.onrender.com) | Service exists on the free plan in Singapore. It is unhealthy because `DATABASE_URL` is blank. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Production deployment for `b299807` is `READY`; the primary domain returned HTTP 200 and serves the calendar build. |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | Latest `b299807` deployment failed during Alembic startup because `DATABASE_URL` is blank; SQLAlchemy could not parse the connection URL. |
 
 The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The public frontend must not be treated as an operational production app until the API database connection is configured and a production Auth user is provisioned.
 

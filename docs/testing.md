@@ -13,8 +13,8 @@
 | Vite production build | Passed | `npm run build`; current local bundle built successfully. |
 | Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, comp-off workflow, and roster-calendar screen against a temporary seeded SQLite database. |
 | Supabase schema/RLS | Applied | Dedicated project has the schema, seed, RLS and Auth hook; Supabase security advisor returned no findings. |
-| Live frontend page | Responds | Public login page is reachable. Latest local source still needs a new Vercel deployment. |
-| Render API health | Not passing | `DATABASE_URL` is blank, so `/health` and `/docs` timed out during the check. |
+| Live frontend deployment | Passed | Vercel production commit `b299807` is `READY`; the primary URL returned HTTP 200 and serves the calendar bundle. |
+| Render API deployment / health | Not passing | Latest commit `b299807` failed during Alembic startup because `DATABASE_URL` is blank; `/health` and `/docs` remain unavailable. |
 | Production Supabase login/API | Not tested | No production Auth user/profile exists and Render cannot connect to PostgreSQL yet. |
 | Live CP-SAT roster generation | Not tested | Local Windows application control prevents loading the native OR-Tools runtime; Playwright smoke flow does not generate a roster. |
 
