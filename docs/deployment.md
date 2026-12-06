@@ -4,12 +4,12 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Latest changes pushed to `main` at `de17366` (`feat: add scoped roster reoptimization`). |
-| Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, migrations, RLS, demo seed and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor reported no findings. |
-| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Last successful production deployment for `b299807` is `READY` and returns HTTP 200. It does not yet contain pushed code `de17366`. |
-| API | [Render API](https://smart-roster-api-xsch.onrender.com) | Latest recorded deployment for `b299807` failed during Alembic startup because `DATABASE_URL` is blank; SQLAlchemy could not parse the connection URL. |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Latest application source is pushed to `main` at `8a4c302` (`feat: add scoped roster reoptimization`). |
+| Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor now reports no RLS-disabled tables; leaked-password protection remains disabled. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Production deployment `dpl_MMVUvU2RvK5sTMbnuKsUUWsSncAK` is `READY` for source `8a4c302`; site and bundle return HTTP 200 and include scoped reoptimization. |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | `LIVE`; `/health` reports the database connected and OpenAPI includes the reoptimization route. |
 
-The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The public frontend must not be treated as an operational production app until the API database connection is configured and a production Auth user is provisioned.
+The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The production UI and API are deployed. The first Super Admin invitation has been sent and its Auth identity linked to the sample organization; the recipient must accept the invite and set a password before signing in.
 
 ## Supabase Auth settings
 
@@ -20,19 +20,15 @@ The project Auth hook is enabled as **Customize Access Token (JWT) Claims** usin
 
 The SQL schema, RLS policies, organization claim hook function, foreign-key indexes and fictional demo seed are already applied. The existing sample organization ID is `7090cc0d-f64d-4d2c-aa42-ce7af28ee034`.
 
-### Connect Render to Supabase
+### Production database login
 
-1. Open the [Render service settings](https://dashboard.render.com/web/srv-dca4m76k1f9s738p1o60).
-2. In Supabase's **Connect** dialog, copy the PostgreSQL **session pooler** URI. If the database password is unknown, reset it in Supabase Database Settings before copying the URI.
-3. Save the full URI as Render's `DATABASE_URL` secret. Enter it directly in Render; do not put the password in this repository, Vercel, or chat.
-4. Confirm `SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`, `AUTH_MODE=supabase`, `SECRET_KEY`, and `FRONTEND_ORIGINS` remain set in Render. Add the Vercel origin to `FRONTEND_ORIGINS` if it is absent.
-5. Saving the database URI triggers a deployment. The build runs Alembic; the initial migration adopts the already provisioned schema and the index migration verifies required indexes. Confirm `/health` returns `{"status":"ok","database":"connected"}` and `/docs` loads.
+Render connects through Supabase's IPv4 session pooler at `aws-0-ap-south-1.pooler.supabase.com`. Its `DATABASE_URL` is stored as a Render secret and is not in this repository. Render uses a dedicated `roster_api` database login rather than the Supabase owner password. It can read, insert, update and delete application tables, read only the `id`, `email` and `deleted_at` columns of `auth.users`, and cannot create public objects or truncate tables. The role has `BYPASSRLS` because the API performs authorization after verifying Supabase JWTs; keep this credential server-side and never expose it to Vercel or the browser.
 
-`DATABASE_URL` is the one required production value not available to the deployment agent. Render's environment variable is present but empty, which is why the service currently fails health checks.
+The deployed database already had the complete schema and foreign-key indexes. Its Alembic version table is stamped at `0002_fk_indexes`, so Render's build-time `alembic upgrade head` check is a no-op. The runtime role cannot run schema DDL. Apply future database migrations through Supabase before deploying application code that depends on them.
 
 ### Create the first production user
 
-Create an email/password account in Supabase **Authentication → Users**. Then run this SQL in the Supabase SQL Editor, replacing the placeholder with that account's email. This maps that Auth UUID to the existing organization as the initial super admin; do not reuse the local demo password.
+For this deployment, the Super Admin invitation has already been issued and the account is linked to the sample organization. The recipient must accept the invitation and set a password before signing in. For a fresh environment, create or invite the chosen manager in Supabase **Authentication → Users**, then run this SQL in the Supabase SQL Editor, replacing the placeholder with that account's email. It maps the Auth UUID to the existing organization as the initial super admin; do not reuse the local demo password.
 
 ```sql
 insert into public.user_profiles
@@ -52,13 +48,15 @@ on conflict (id) do update set
   active = true;
 ```
 
-Then sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. No production Auth user exists yet, so those live workflows have not been exercised.
+Then sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. Authenticated workflows have not yet been verified because the invite recipient has not accepted the invitation and set a password.
 
 ## Render API
 
 Render service: `smart-roster-api-xsch.onrender.com` (`srv-dca4m76k1f9s738p1o60`), workspace `Suman`, branch `main`, root directory `backend`, free instance, automatic deploy on push. Configuration is in `backend/render.yaml`. Keep `AUTH_MODE=supabase`; local demo login is for development only. Do not set a legacy JWT secret: API verification uses Supabase JWKS.
 
-After `DATABASE_URL` is saved, check:
+Production verification passed: `/health` returned `{"status":"ok","database":"connected","environment":"production"}`, `/openapi.json` included `/api/rosters/{roster_id}/reoptimize`, and a browser CORS preflight from the production Vercel origin returned the allowed origin.
+
+Check:
 
 - `https://smart-roster-api-xsch.onrender.com/health`
 - `https://smart-roster-api-xsch.onrender.com/docs`
@@ -68,13 +66,13 @@ The free service may sleep when idle and has limited CPU/memory. The roster-gene
 
 ## Vercel frontend
 
-Vercel project `smart-roster-management-system` serves the [public site](https://smart-roster-management-system-ten.vercel.app). Its root is `frontend/`, with `frontend/vercel.json` handling the Vite build and client routes. Production settings must contain:
+Vercel project `smart-roster-management-system` serves the [public site](https://smart-roster-management-system-ten.vercel.app). Its root is `frontend/`, with `frontend/vercel.json` handling the Vite build and client routes. Production settings contain:
 
 - `VITE_API_URL=https://smart-roster-api-xsch.onrender.com/api`
 - `VITE_SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`
 - `VITE_SUPABASE_ANON_KEY` set to the Supabase publishable/anon key.
 
-Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. Redeploy after pushing the latest frontend source, then verify the loaded JavaScript bundle corresponds to that deployment.
+Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. The latest frontend source is deployed. Vercel's GitHub account connection was unavailable to the deployment API, so this deployment was created directly from the pushed frontend files. Reconnect the GitHub integration to restore automatic Vercel deploys on future pushes.
 
 ## Local setup
 
