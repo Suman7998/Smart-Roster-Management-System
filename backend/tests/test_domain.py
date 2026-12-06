@@ -67,6 +67,15 @@ def test_approved_date_exception_overrides_weekly_and_holiday_rules():
     assert calendar_open(date(2026, 12, 5), brand, relation, [holiday], exception)
 
 
+def test_holiday_closes_only_its_matching_calendar_date():
+    brand = Brand(organization_id="00000000-0000-0000-0000-000000000001", code="X", name="Example", calendar_days=list(range(7)), holiday_policy="closed")
+    relation = BrandProcess(brand_id="00000000-0000-0000-0000-000000000002", process_id="00000000-0000-0000-0000-000000000003")
+    holiday = PublicHoliday(organization_id="00000000-0000-0000-0000-000000000001", name="Demo day", date=date(2026, 12, 25), region="Fictional", applies_to=["organization"])
+
+    assert calendar_open(date(2026, 12, 1), brand, relation, [holiday])
+    assert not calendar_open(date(2026, 12, 25), brand, relation, [holiday])
+
+
 def test_independent_validator_reports_gap_and_skilled_backup(db):
     org = Organization(name="Test organization")
     db.add(org)
@@ -101,6 +110,31 @@ def test_independent_validator_reports_gap_and_skilled_backup(db):
     assert gap["required"] == 1 and gap["actual"] == 0
     assert gap["recommendations"][0]["employee_name"] == "Backup worker"
     assert gap["recommendations"][0]["requires_assignment"] is True
+
+
+def test_validator_still_checks_nonholiday_dates_in_a_month_with_a_holiday(db):
+    org = Organization(name="Holiday validation organization")
+    db.add(org)
+    db.flush()
+    brand = Brand(organization_id=org.id, code="HOL-B", name="Holiday brand", calendar_days=[0, 1, 2, 3, 4], holiday_policy="closed")
+    process = Process(organization_id=org.id, code="HOL-P", name="Holiday process", required_skills=[])
+    shift = Shift(organization_id=org.id, code="HOL-S", name="Holiday day", start_time=time(9), end_time=time(17), break_minutes=60)
+    db.add_all([brand, process, shift])
+    db.flush()
+    relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id, active=True)
+    holiday = PublicHoliday(organization_id=org.id, name="Demo holiday", date=date(2026, 12, 25), region="Fictional", applies_to=["organization"])
+    roster = Roster(organization_id=org.id, name="December holiday check", year=2026, month=12, status="draft")
+    db.add_all([relation, holiday, roster])
+    db.flush()
+    db.add(CoverageRequirement(brand_process_id=relation.id, min_staff=1, shift_id=shift.id))
+    version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE")
+    db.add(version)
+    db.flush()
+
+    result = validate_version(db, version.id)
+
+    assert result["valid"] is False
+    assert any(item["type"] == "coverage_gap" and item["date"] == "2026-12-01" for item in result["conflicts"])
 
 
 def test_validator_limits_coverage_gaps_to_saved_roster_brand_scope(db):

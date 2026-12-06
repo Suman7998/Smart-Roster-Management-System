@@ -30,7 +30,7 @@ def calendar_open(
     if day.weekday() not in (days if days is not None else range(7)):
         return False
     policy = relation.holiday_policy or brand.holiday_policy
-    if policy == "closed" and any(holiday_applies(h, brand, relation.process_id) for h in holidays):
+    if policy == "closed" and any(h.date == day and holiday_applies(h, brand, relation.process_id) for h in holidays):
         return False
     return True
 
