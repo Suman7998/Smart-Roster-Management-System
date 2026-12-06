@@ -4,10 +4,10 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Deployed code passed all hosted CI jobs in [run 47623561150](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47623561150). Current local changes still need to be pushed and deployed. |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Commit `2204e5a` is pushed. Backend and frontend hosted checks passed; the PostgreSQL browser job timed out, so CI now runs browser specs serially and is awaiting rerun. |
 | Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled; the last verified security advisor had no RLS-disabled public tables. The user confirmed the final manual Auth security action, but this session cannot read the Supabase billing/Auth setting back. |
-| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public site is available; the deployed bundle predates the current holiday-management UI changes. |
-| API | [Render API](https://smart-roster-api-xsch.onrender.com) | HTTP 200; `/health` confirms PostgreSQL connectivity and reports revision `ba14a0cb0b03`. `/openapi.json` includes queued generation, job status and reoptimization. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public site is available and serves the frontend built from the latest push. |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | HTTP 200; `/health` confirms PostgreSQL connectivity but still reports revision `ba14a0cb0b03`. Scheduler, holiday and coverage-rule changes are awaiting a new API deployment. |
 
 The dedicated Supabase project is healthy. The requested Super Admin Auth account exists and is confirmed, but the user reports the invitation link they opened had expired. Use the account password if already set or **Forgot?** on the login page to request a recovery email. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security).
 
