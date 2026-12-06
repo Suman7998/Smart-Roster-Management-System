@@ -1,4 +1,5 @@
 from collections.abc import Generator
+import time as time_module
 from datetime import date, time
 
 import pytest
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base, get_db
 from app.core.security import issue_local_token
-from app.main import app
+from app.main import _mark_interrupted_jobs_failed, app
 from app.models import (
     Brand,
     BrandProcess,
@@ -23,6 +24,7 @@ from app.models import (
     Roster,
     RosterAssignment,
     RosterVersion,
+    SchedulingJob,
     Shift,
     UserProfile,
 )
@@ -232,14 +234,81 @@ def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, 
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    deadline = time_module.monotonic() + 5
+    completed = None
+    while time_module.monotonic() < deadline:
+        completed = client.get(f"/api/scheduling-jobs/{job_id}", headers={"Authorization": f"Bearer {token}"}).json()
+        if completed["status"] in {"succeeded", "failed"}:
+            break
+        time_module.sleep(0.02)
+    assert completed and completed["status"] == "succeeded"
     assert invoked["baseline_version_id"] == base_id
     assert invoked["affected_start"] == date(2026, 12, 3)
     assert invoked["affected_end"] == date(2026, 12, 5)
     assert invoked["brand_ids"] == ["selected-brand"]
     assert invoked["pod_ids"] == ["selected-pod"]
-    assert response.json()["full_month_fallback_available"] is True
-    assert response.json()["reoptimization"]["preserved_assignment_count"] == 12
+    assert completed["result"]["full_month_fallback_available"] is True
+    assert completed["result"]["reoptimization"]["preserved_assignment_count"] == 12
+    listed = client.get("/api/scheduling-jobs", headers={"Authorization": f"Bearer {token}"})
+    assert listed.status_code == 200
+    assert listed.json()[0]["job_id"] == job_id
+
+
+def test_scheduling_jobs_are_private_to_the_requesting_manager(api_client):
+    client, token = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        owner = db.query(UserProfile).filter_by(email="manager@example.test").one()
+        job = SchedulingJob(
+            organization_id=org.id,
+            requested_by=owner.id,
+            kind="generate",
+            status="queued",
+            payload={"request": {"year": 2026, "month": 12}},
+        )
+        other_org = Organization(name="Other API test organization")
+        db.add_all([job, other_org])
+        db.flush()
+        other_manager = UserProfile(
+            organization_id=other_org.id,
+            email="other-manager@example.test",
+            full_name="Other Manager",
+            role="operations_manager",
+            active=True,
+        )
+        db.add(other_manager)
+        db.commit()
+        other_token = issue_local_token(other_manager)
+        job_id = job.id
+
+    assert client.get(f"/api/scheduling-jobs/{job_id}", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.get(f"/api/scheduling-jobs/{job_id}", headers={"Authorization": f"Bearer {other_token}"}).status_code == 404
+
+
+def test_worker_marks_interrupted_scheduling_jobs_failed(api_client):
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        manager = db.query(UserProfile).filter_by(email="manager@example.test").one()
+        job = SchedulingJob(
+            organization_id=org.id,
+            requested_by=manager.id,
+            kind="generate",
+            status="running",
+            stage="optimizing",
+            payload={"request": {"year": 2026, "month": 12}},
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    _mark_interrupted_jobs_failed()
+
+    with app.state.test_session_factory() as db:
+        job = db.get(SchedulingJob, job_id)
+        assert job.status == "failed"
+        assert "worker restarted" in job.error
 
 
 def test_employee_can_only_read_their_published_roster(api_client):

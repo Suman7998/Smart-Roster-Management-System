@@ -21,6 +21,7 @@ from app.models.entities import (
     RosterAssignment,
     RosterApproval,
     RosterVersion,
+    SchedulingJob,
     Shift,
     UserProfile,
 )

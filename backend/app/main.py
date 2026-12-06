@@ -1,11 +1,15 @@
+import asyncio
 import csv
 import io
+import logging
 import os
 from calendar import monthrange
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 
 import bcrypt
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
@@ -13,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
 from app.core.security import current_user, issue_local_token, require_roles, verify_password
 from app.models import (
     AuditLog,
@@ -35,6 +39,7 @@ from app.models import (
     RosterApproval,
     RosterAssignment,
     RosterVersion,
+    SchedulingJob,
     Shift,
     UserProfile,
 )
@@ -61,7 +66,147 @@ from app.services.scheduler import generate_month
 from app.services.calendars import calendar_open, coverage_for_date
 from app.services.validation import validate_version
 
-app = FastAPI(title=settings.app_name, version="1.0.0", description="Constraint-optimized workforce scheduling API")
+logger = logging.getLogger(__name__)
+
+
+def _session_factory():
+    return getattr(app.state, "test_session_factory", SessionLocal)
+
+
+def _mark_interrupted_jobs_failed():
+    """Make work interrupted by an API restart visible instead of leaving it running forever."""
+    with _session_factory()() as db:
+        jobs = list(db.scalars(select(SchedulingJob).where(SchedulingJob.status == "running")))
+        for job in jobs:
+            job.status = "failed"
+            job.stage = "failed"
+            job.error = "The scheduling worker restarted while this solve was running. Review roster versions before starting another solve."
+            job.finished_at = datetime.now(timezone.utc)
+        if jobs:
+            db.commit()
+
+
+def _claim_scheduling_job() -> str | None:
+    with _session_factory()() as db:
+        job = db.scalar(
+            select(SchedulingJob)
+            .where(SchedulingJob.status == "queued")
+            .order_by(SchedulingJob.created_at, SchedulingJob.id)
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        )
+        if not job:
+            return None
+        job.status = "running"
+        job.stage = "preparing"
+        job.started_at = datetime.now(timezone.utc)
+        db.commit()
+        return job.id
+
+
+def _set_scheduling_job_stage(job_id: str, stage: str):
+    with _session_factory()() as db:
+        job = db.get(SchedulingJob, job_id)
+        if job and job.status == "running":
+            job.stage = stage
+            db.commit()
+
+
+def _finish_scheduling_job(job_id: str, *, result: dict | None = None, error: str | None = None):
+    with _session_factory()() as db:
+        job = db.get(SchedulingJob, job_id)
+        if not job:
+            return
+        job.status = "failed" if error else "succeeded"
+        job.stage = "failed" if error else "complete"
+        job.result = jsonable_encoder(result) if result is not None else None
+        job.error = error
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def _execute_scheduling_job(job_id: str):
+    with _session_factory()() as lookup:
+        job = lookup.get(SchedulingJob, job_id)
+        if not job or job.status != "running":
+            return
+        kind = job.kind
+        organization_id = job.organization_id
+        actor_id = job.requested_by
+        payload = dict(job.payload or {})
+
+    try:
+        request = RosterGenerateInput.model_validate(payload["request"])
+        with _session_factory()() as db:
+            def update_stage(stage: str):
+                if db.get_bind().dialect.name == "sqlite":
+                    tracked = db.get(SchedulingJob, job_id)
+                    if tracked and tracked.status == "running":
+                        tracked.stage = stage
+                else:
+                    _set_scheduling_job_stage(job_id, stage)
+
+            result = generate_month(
+                db,
+                organization_id,
+                request,
+                actor_id,
+                baseline_version_id=payload.get("baseline_version_id"),
+                affected_start=date.fromisoformat(payload["affected_start"]) if payload.get("affected_start") else None,
+                affected_end=date.fromisoformat(payload["affected_end"]) if payload.get("affected_end") else None,
+                progress_callback=update_stage,
+            )
+            if kind == "reoptimize":
+                result["reoptimization"] = {
+                    "base_version_id": payload["baseline_version_id"],
+                    "affected_start": payload["affected_start"],
+                    "affected_end": payload["affected_end"],
+                    "preserved_assignment_count": result.get("preserved_assignment_count", 0),
+                }
+                result["full_month_fallback_available"] = (
+                    result["solver_status"] not in {"OPTIMAL", "FEASIBLE"}
+                    or not result.get("validation", {}).get("valid", False)
+                )
+        _finish_scheduling_job(job_id, result=result)
+    except ValueError as exc:
+        _finish_scheduling_job(job_id, error=str(exc))
+    except Exception:
+        logger.exception("Scheduling job %s failed", job_id)
+        _finish_scheduling_job(job_id, error="Scheduling failed because of an internal error. Check the API logs before retrying.")
+
+
+async def _scheduling_worker():
+    recovered = False
+    while True:
+        try:
+            if not recovered:
+                await asyncio.to_thread(_mark_interrupted_jobs_failed)
+                recovered = True
+            job_id = await asyncio.to_thread(_claim_scheduling_job)
+            if job_id:
+                await asyncio.to_thread(_execute_scheduling_job, job_id)
+                continue
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Scheduling queue worker could not process the queue")
+        await asyncio.sleep(1)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    worker = asyncio.create_task(_scheduling_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title=settings.app_name, version="1.0.0", description="Constraint-optimized workforce scheduling API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
@@ -1098,19 +1243,65 @@ def list_rosters(db: Session = Depends(get_db), user: UserProfile = Depends(curr
     return visible
 
 
-@app.post("/api/rosters/generate")
+@app.post("/api/rosters/generate", status_code=202)
 def roster_generate(payload: RosterGenerateInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
-    try:
-        return generate_month(db, user.organization_id, payload, user.id)
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(422, str(exc)) from exc
-    except Exception:
-        db.rollback()
-        raise
+    return _queue_scheduling_job(
+        db,
+        user,
+        "generate",
+        {"request": payload.model_dump(mode="json")},
+    )
 
 
-@app.post("/api/rosters/{roster_id}/reoptimize")
+def _scheduling_job_dict(job: SchedulingJob):
+    return {
+        "job_id": job.id,
+        "kind": job.kind,
+        "status": job.status,
+        "stage": job.stage,
+        "result": job.result,
+        "error": job.error,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
+
+
+def _queue_scheduling_job(db: Session, user: UserProfile, kind: str, payload: dict):
+    job = SchedulingJob(
+        organization_id=user.organization_id,
+        requested_by=user.id,
+        kind=kind,
+        status="queued",
+        stage="queued",
+        payload=payload,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return _scheduling_job_dict(job)
+
+
+@app.get("/api/scheduling-jobs")
+def list_scheduling_jobs(limit: int = Query(default=10, ge=1, le=50), db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
+    jobs = db.scalars(
+        select(SchedulingJob)
+        .where(SchedulingJob.organization_id == user.organization_id, SchedulingJob.requested_by == user.id)
+        .order_by(SchedulingJob.created_at.desc())
+        .limit(limit)
+    )
+    return [_scheduling_job_dict(job) for job in jobs]
+
+
+@app.get("/api/scheduling-jobs/{job_id}")
+def get_scheduling_job(job_id: str, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
+    job = db.get(SchedulingJob, job_id)
+    if not job or job.organization_id != user.organization_id or job.requested_by != user.id:
+        raise HTTPException(404, "Scheduling job was not found")
+    return _scheduling_job_dict(job)
+
+
+@app.post("/api/rosters/{roster_id}/reoptimize", status_code=202)
 def roster_reoptimize(roster_id: str, payload: RosterReoptimizeInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
     roster = db.get(Roster, roster_id)
     base_version = db.get(RosterVersion, payload.base_version_id)
@@ -1129,33 +1320,17 @@ def roster_reoptimize(roster_id: str, payload: RosterReoptimizeInput, db: Sessio
         pod_ids=(base_version.scope or {}).get("pod_ids") or None,
         time_limit_seconds=payload.time_limit_seconds,
     )
-    try:
-        result = generate_month(
-            db,
-            user.organization_id,
-            request,
-            user.id,
-            baseline_version_id=base_version.id,
-            affected_start=payload.start_date,
-            affected_end=payload.end_date,
-        )
-        result["reoptimization"] = {
-            "base_version_id": base_version.id,
+    return _queue_scheduling_job(
+        db,
+        user,
+        "reoptimize",
+        {
+            "request": request.model_dump(mode="json"),
+            "baseline_version_id": base_version.id,
             "affected_start": payload.start_date.isoformat(),
             "affected_end": payload.end_date.isoformat(),
-            "preserved_assignment_count": result.get("preserved_assignment_count", 0),
-        }
-        result["full_month_fallback_available"] = (
-            result["solver_status"] not in {"OPTIMAL", "FEASIBLE"}
-            or not result.get("validation", {}).get("valid", False)
-        )
-        return result
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(422, str(exc)) from exc
-    except Exception:
-        db.rollback()
-        raise
+        },
+    )
 
 
 @app.get("/api/rosters/{roster_id}")

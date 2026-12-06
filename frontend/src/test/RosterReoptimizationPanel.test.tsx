@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { post } from '../api'
+import { runSchedulingJob } from '../api'
 import RosterReoptimizationPanel from '../RosterReoptimizationPanel'
 
-vi.mock('../api', () => ({ post: vi.fn() }))
+vi.mock('../api', () => ({ runSchedulingJob: vi.fn() }))
 
 describe('RosterReoptimizationPanel', () => {
   it('submits the chosen date window and loads the new version', async () => {
     const user = userEvent.setup()
-    vi.mocked(post).mockResolvedValue({
+    vi.mocked(runSchedulingJob).mockResolvedValue({
       version_id: 'version-2',
       version_number: 2,
       solver_status: 'OPTIMAL',
@@ -34,12 +34,12 @@ describe('RosterReoptimizationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Re-optimize range' }))
 
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith('version-2'))
-    expect(post).toHaveBeenCalledWith('/rosters/roster-1/reoptimize', {
+    expect(runSchedulingJob).toHaveBeenCalledWith('/rosters/roster-1/reoptimize', {
       base_version_id: 'version-1',
       start_date: '2026-12-03',
       end_date: '2026-12-05',
       time_limit_seconds: 30,
-    })
+    }, expect.any(Function))
     expect(screen.getByText('22 assignments kept outside the range.')).toBeInTheDocument()
   })
 })

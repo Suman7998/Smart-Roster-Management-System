@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { post } from './api'
+import { runSchedulingJob, type SchedulingJob } from './api'
 
 type ReoptimizationResult = {
   version_id: string
@@ -31,25 +31,28 @@ export default function RosterReoptimizationPanel({ rosterId, baseVersionId, yea
   const [fallbackBusy, setFallbackBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<ReoptimizationResult | null>(null)
+  const [stage, setStage] = useState('')
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusy(true)
     setError('')
     setResult(null)
+    setStage('Queued · waiting for scheduler')
     try {
-      const solved = await post(`/rosters/${rosterId}/reoptimize`, {
+      const solved = await runSchedulingJob<ReoptimizationResult>(`/rosters/${rosterId}/reoptimize`, {
         base_version_id: baseVersionId,
         start_date: startDate,
         end_date: endDate,
         time_limit_seconds: 30,
-      }) as ReoptimizationResult
+      }, (job: SchedulingJob<ReoptimizationResult>) => setStage(`${job.status} · ${job.stage.replaceAll('_', ' ')}`))
       setResult(solved)
       await onComplete(solved.version_id)
     } catch (cause) {
       setError((cause as Error).message)
     } finally {
       setBusy(false)
+      setStage('')
     }
   }
 
@@ -72,6 +75,7 @@ export default function RosterReoptimizationPanel({ rosterId, baseVersionId, yea
       <label>Through<input type="date" min={startDate} max={isoDate(year, month, lastDay)} required value={endDate} onChange={event => setEndDate(event.target.value)} /></label>
       <button className="btn btn-primary" disabled={busy || fallbackBusy || startDate > endDate}>{busy ? 'Re-optimizing…' : 'Re-optimize range'}</button>
     </form>
+    {busy && <div className="empty-inline" role="status">{stage || 'Scheduling job is starting…'}</div>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {result && <div className="reoptimization-result" role="status"><span>Version {result.version_number} · {result.solver_status}</span><span>{result.preserved_assignment_count} assignments kept outside the range.</span>{result.full_month_fallback_available && <><p>The affected range could not be solved. Try a full-month reoptimization.</p><button className="btn btn-outline" type="button" disabled={fallbackBusy} onClick={() => void runFallback()}>{fallbackBusy ? 'Solving month…' : 'Run full-month reoptimization'}</button></>}</div>}
   </section>

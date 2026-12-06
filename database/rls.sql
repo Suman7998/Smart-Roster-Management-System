@@ -313,6 +313,15 @@ CREATE POLICY audit_logs_read ON public.audit_logs FOR SELECT TO authenticated
   USING (organization_id::text = ((SELECT auth.jwt()) ->> 'organization_id')
     AND roster_private.roster_is_org_manager());
 
+ALTER TABLE public.scheduling_jobs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS scheduling_jobs_read ON public.scheduling_jobs;
+CREATE POLICY scheduling_jobs_read ON public.scheduling_jobs FOR SELECT TO authenticated
+  USING (organization_id::text = ((SELECT auth.jwt()) ->> 'organization_id')
+    AND requested_by = (SELECT auth.uid())
+    AND roster_private.roster_is_org_manager());
+GRANT SELECT ON TABLE public.scheduling_jobs TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scheduling_jobs TO roster_api;
+
 -- Remove the earlier public-schema helpers so they cannot be called through
 -- PostgREST RPC. Policies use the non-exposed roster_private schema instead.
 DROP FUNCTION IF EXISTS public.roster_can_read_brand_process(uuid);

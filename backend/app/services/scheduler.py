@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from collections import defaultdict
 from datetime import date, timedelta
 from time import monotonic
@@ -48,6 +49,7 @@ def generate_month(
     baseline_version_id: str | None = None,
     affected_start: date | None = None,
     affected_end: date | None = None,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> dict:
     from ortools.sat.python import cp_model
 
@@ -281,6 +283,8 @@ def generate_month(
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = request.time_limit_seconds
     solver.parameters.num_search_workers = 8
+    if progress_callback:
+        progress_callback("optimizing")
     status_code = solver.Solve(model)
     status_names = {
         cp_model.OPTIMAL: "OPTIMAL",
@@ -309,6 +313,8 @@ def generate_month(
     version.objective_value = int(solver.ObjectiveValue()) if status_code in (cp_model.OPTIMAL, cp_model.FEASIBLE) else None
     version.generation_seconds = round(monotonic() - started, 3)
     db.flush()
+    if progress_callback:
+        progress_callback("validating")
     validation = validate_version(db, version.id)
     version.set_validation(validation)
     version.scope = {"brand_ids": sorted(brand_filter), "pod_ids": sorted(pod_filter)}

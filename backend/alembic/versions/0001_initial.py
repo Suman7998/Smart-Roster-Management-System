@@ -19,7 +19,10 @@ def upgrade():
     # was connected. Adopt that complete schema instead of trying to recreate
     # existing tables when the first Render deploy runs Alembic.
     if "organizations" in existing_tables:
-        expected_tables = set(Base.metadata.tables)
+        # This migration predates later additions such as scheduling_jobs. A
+        # schema bootstrapped from schema.sql may be complete for this revision
+        # while a subsequent migration owns those newer tables.
+        expected_tables = set(Base.metadata.tables) - {"scheduling_jobs"}
         missing_tables = expected_tables - existing_tables
         if missing_tables:
             raise RuntimeError(
