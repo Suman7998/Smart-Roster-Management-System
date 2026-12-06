@@ -8,7 +8,9 @@ import ConfigurationPage from './ConfigurationPage'
 import UserManagementPage from './UserManagementPage'
 import RosterCalendar from './RosterCalendar'
 import RosterReoptimizationPanel from './RosterReoptimizationPanel'
+import RosterScopePicker from './RosterScopePicker'
 import './roster-reoptimization.css'
+import './roster-scope.css'
 
 type Dashboard = { employees: number; brands: number; processes: number; pods: number; pending_leaves: number; latest_roster: { id: string; version_id: string; status: string; validation: { critical_count: number } } | null }
 type Item = Record<string, unknown> & { id: string }
@@ -24,7 +26,7 @@ type CompOffRecord = { id: string; employee_id: string; earned_date: string; req
 type AvailabilityRecord = { id: string; employee_id: string; date: string; status: string; reason: string; mandatory: boolean }
 type HolidayRecord = { id: string; name: string; date: string; region: string; applies_to: string[] }
 type ShiftRecord = { id: string; name: string }
-type RosterData = { id: string; name: string; year: number; month: number; status: string; pending_approval_stage?: string | null; version: { id: string; version_number: number; solver_status: string; validation: { valid: boolean; critical_count: number; conflicts: Array<Record<string, unknown>> } }; assignments: RosterAssignmentRecord[] }
+type RosterData = { id: string; name: string; year: number; month: number; status: string; pending_approval_stage?: string | null; version: { id: string; version_number: number; solver_status: string; scope?: { brand_ids?: string[]; pod_ids?: string[] }; validation: { valid: boolean; critical_count: number; conflicts: Array<Record<string, unknown>> } }; assignments: RosterAssignmentRecord[] }
 type RosterVersionOption = { id: string; version_number: number; solver_status: string; created_at: string }
 type ComparedAssignment = { employee: string | null; brand: string | null; process: string | null; date: string; shift: string | null }
 type RosterComparison = { summary: { added: number; removed: number; modified: number }; added: ComparedAssignment[]; removed: ComparedAssignment[]; modified: Array<{ before: ComparedAssignment; after: ComparedAssignment }> }
@@ -246,8 +248,10 @@ function RosterPage() {
   const { data: processes } = useQuery({ queryKey: ['processes'], queryFn: () => api<Item[]>('/processes') })
   const { user } = useAuth()
   const canManage = ['super_admin', 'operations_manager'].includes(user?.role || '')
+  const brandOptions = rosterBrandOptions(relations).map(brand => ({ id: brand.id, name: String(brand.name || 'Brand') }))
   const [year, setYear] = useState(new Date().getFullYear())
   const [month, setMonth] = useState(new Date().getMonth() + 1)
+  const [brandScope, setBrandScope] = useState<string[]>([])
   const [roster, setRoster] = useState<RosterData | null>(null)
   const { data: versions } = useQuery({ queryKey: ['roster-versions', roster?.id], enabled: Boolean(roster?.id), queryFn: () => api<RosterVersionOption[]>(`/rosters/${roster!.id}/versions`) })
   const canApprove = canManage || (user?.role === 'pod_lead' && roster?.pending_approval_stage === 'pod_lead')
@@ -263,8 +267,8 @@ function RosterPage() {
   const [compareLeft, setCompareLeft] = useState('')
   const [compareRight, setCompareRight] = useState('')
   const [comparison, setComparison] = useState<RosterComparison | null>(null)
-  const generate = async () => { setBusy(true); setError(''); try { const result = await post('/rosters/generate', { year, month, time_limit_seconds: 20 }) as { roster_id: string }; const detail = await api<RosterData>(`/rosters/${result.roster_id}`); setRoster(detail); await qc.invalidateQueries({ queryKey: ['rosters'] }) } catch (x) { setError((x as Error).message) } finally { setBusy(false) } }
-  const selectedRoster = async (id: string) => { setError(''); try { const detail = await api<RosterData>(`/rosters/${id}`); setRoster(detail); setMonth(detail.month); setYear(detail.year); setShiftFilter(''); setCalendarStatus('all') } catch (e) { setError((e as Error).message) } }
+  const generate = async () => { setBusy(true); setError(''); try { const result = await post('/rosters/generate', { year, month, brand_ids: brandScope.length ? brandScope : undefined, time_limit_seconds: 20 }) as { roster_id: string }; const detail = await api<RosterData>(`/rosters/${result.roster_id}`); setRoster(detail); await qc.invalidateQueries({ queryKey: ['rosters'] }) } catch (x) { setError((x as Error).message) } finally { setBusy(false) } }
+  const selectedRoster = async (id: string) => { setError(''); try { const detail = await api<RosterData>(`/rosters/${id}`); setRoster(detail); setMonth(detail.month); setYear(detail.year); setBrandScope(detail.version.scope?.brand_ids || []); setShiftFilter(''); setCalendarStatus('all') } catch (e) { setError((e as Error).message) } }
   const navigateRosterMonth = (delta: number) => {
     const next = new Date(year, month - 1 + delta, 1)
     const nextYear = next.getFullYear()
@@ -292,7 +296,7 @@ function RosterPage() {
   }
   const reoptimizeWholeMonth = async () => {
     if (!roster) return
-    const result = await post('/rosters/generate', { year: roster.year, month: roster.month, name: roster.name, time_limit_seconds: 30 }) as { version_id: string }
+    const result = await post('/rosters/generate', { year: roster.year, month: roster.month, name: roster.name, brand_ids: roster.version.scope?.brand_ids, pod_ids: roster.version.scope?.pod_ids, time_limit_seconds: 30 }) as { version_id: string }
     await reloadRosterVersion(result.version_id)
   }
   const editAssignment = async (payload: { employee_id: string; brand_process_id: string; shift_id: string; date: string; action: 'add' | 'remove' | 'update'; assignment_id?: string }) => {
@@ -338,7 +342,7 @@ function RosterPage() {
     status: String(item.status || 'active'),
   }))
   return <><PageHeading eyebrow="MONTHLY PLANNING" title="Roster planner" subtitle="Generate a constrained schedule, inspect coverage gaps and revise a saved draft." action={roster && <div className="export-actions"><button className="btn btn-outline" onClick={() => void exportRoster('csv')}><Download size={15} /> CSV</button><button className="btn btn-outline" onClick={() => void exportRoster('xlsx')}>Excel</button><button className="btn btn-outline" onClick={() => void exportRoster('pdf')}>PDF</button></div>} />
-    {canManage && <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>}
+    {canManage && <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><RosterScopePicker brands={brandOptions} selectedIds={brandScope} onChange={setBrandScope} /><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>}
     {error && <div className="error-banner">{error}</div>}
     <RosterCalendar year={year} month={month} assignments={rows} conflicts={roster?.version.validation?.conflicts || []} employees={calendarEmployees} leaves={leaves} holidays={holidays} shifts={shifts || []} shiftFilter={shiftFilter} onShiftFilter={setShiftFilter} statusFilter={calendarStatus} onStatusFilter={setCalendarStatus} onPreviousMonth={() => navigateRosterMonth(-1)} onNextMonth={() => navigateRosterMonth(1)} hasRoster={Boolean(roster)} />
     {roster && canManage && <RosterReoptimizationPanel key={`${roster.id}-${roster.year}-${roster.month}`} rosterId={roster.id} baseVersionId={roster.version.id} year={roster.year} month={roster.month} onComplete={reloadRosterVersion} onFullMonthFallback={reoptimizeWholeMonth} />}

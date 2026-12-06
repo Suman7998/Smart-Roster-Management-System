@@ -1,0 +1,13 @@
+.roster-scope-picker{position:relative;display:flex;flex-direction:column;gap:5px;min-width:174px;color:#8d91a4;font-size:9px;font-weight:650}
+.roster-scope-picker details{position:relative}
+.roster-scope-picker summary{height:34px;max-width:220px;overflow:hidden;border:1px solid #e6e7ef;border-radius:7px;background:#fff;padding:0 26px 0 9px;color:#383b56;font-size:11px;font-weight:400;line-height:32px;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;list-style:none}
+.roster-scope-picker summary::-webkit-details-marker{display:none}
+.roster-scope-picker summary:after{content:'⌄';position:absolute;right:9px;color:#85899c}
+.roster-scope-picker details[open] summary{border-color:#a7a2ea}
+.roster-scope-options{position:absolute;top:calc(100% + 5px);right:0;z-index:40;width:min(260px,80vw);max-height:320px;overflow:auto;padding:8px;border:1px solid #e6e7ef;border-radius:9px;background:#fff;box-shadow:0 12px 28px #20213d20;color:#383b56;font-size:11px;font-weight:450}
+.roster-scope-options label{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 6px;border-radius:5px;cursor:pointer}
+.roster-scope-options label:hover{background:#f6f5ff}
+.roster-scope-options input{width:14px;height:14px;margin:0;accent-color:#7166d9}
+.roster-scope-option-list{max-height:220px;overflow:auto;margin-top:5px;padding-top:5px;border-top:1px solid #eaebf2}
+.roster-scope-picker small{max-width:220px;color:#9699aa;font-size:9px;font-weight:400;line-height:1.35}
+@media(max-width:760px){.roster-scope-picker{min-width:100%;flex:1}.roster-scope-picker summary{max-width:none}}
