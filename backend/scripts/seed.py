@@ -185,8 +185,16 @@ def seed() -> None:
             else:
                 assignment.allocation_percent = allocation
                 assignment.active = True
-            if not db.scalar(select(CoverageRequirement.id).where(CoverageRequirement.brand_process_id == bp.id, CoverageRequirement.weekday.is_(None), CoverageRequirement.date.is_(None))):
+            coverage_rules = list(db.scalars(select(CoverageRequirement).where(
+                CoverageRequirement.brand_process_id == bp.id,
+                CoverageRequirement.weekday.is_(None),
+                CoverageRequirement.date.is_(None),
+            )))
+            if not coverage_rules:
                 db.add(CoverageRequirement(brand_process_id=bp.id, min_staff=1, shift_id=shifts[shift_code].id))
+            else:
+                for rule in coverage_rules:
+                    rule.shift_id = shifts[shift_code].id
             assignments.append((employee, bp, process))
             return bp
 
@@ -201,7 +209,7 @@ def seed() -> None:
         # Sunday and fictional public holidays are closed at brand level; CS overrides Sunday.
         link(2, "CS", 4, "DAY", days=list(range(7)), holiday="closed", allocation=100)
         link(2, "CS", 5, "DAY", days=list(range(7)), holiday="closed", allocation=100)
-        link(2, "NDR", 6, "DAY", days=[0, 1, 2, 3, 4, 5], holiday="closed", allocation=100)
+        link(2, "NDR", 6, "NDR-LITE", days=[0, 1, 2, 3, 4, 5], holiday="closed", allocation=100)
         # Same brand, different process calendars: CS weekdays, NDR Monday-Saturday.
         link(3, "CS", 7, "DAY", days=[0, 1, 2, 3, 4], allocation=100)
         link(3, "NDR", 8, "NDR-LITE", days=[0, 1, 2, 3, 4, 5], allocation=100)
@@ -212,12 +220,24 @@ def seed() -> None:
         # Set the daily CS rule for UrbanWear to allow one person to cover three non-overlapping windows.
         for requirement in db.scalars(select(CoverageRequirement).where(CoverageRequirement.brand_process_id == urban_cs.id)):
             requirement.min_staff = 1
-        # Add a pending leave and a comp-off request for the review workflows.
+        # Keep the default company roster feasible while providing a pending leave
+        # request that managers can approve to exercise the coverage-gap workflow.
         sample_employee = db.scalar(select(Employee).where(Employee.employee_code == "DS-010"))
         leave_start = date.today() + timedelta(days=4)
-        leave = db.scalar(select(LeaveRequest).where(LeaveRequest.employee_id == sample_employee.id, LeaveRequest.start_date == leave_start))
+        legacy_leave = db.scalar(select(LeaveRequest).where(
+            LeaveRequest.employee_id == sample_employee.id,
+            LeaveRequest.reason == "Sample approved leave scenario",
+        ))
+        if legacy_leave:
+            legacy_leave.reason = "Sample planned leave request"
+            legacy_leave.status = "pending"
+            db.flush()
+        leave = db.scalar(select(LeaveRequest).where(
+            LeaveRequest.employee_id == sample_employee.id,
+            LeaveRequest.reason == "Sample planned leave request",
+        ))
         if not leave:
-            db.add(LeaveRequest(employee_id=sample_employee.id, leave_type="planned", start_date=leave_start, end_date=leave_start, reason="Sample approved leave scenario", status="approved"))
+            db.add(LeaveRequest(employee_id=sample_employee.id, leave_type="planned", start_date=leave_start, end_date=leave_start, reason="Sample planned leave request", status="pending"))
         if not db.scalar(select(CompOffRequest.id).where(CompOffRequest.employee_id == sample_employee.id, CompOffRequest.requested_date == date.today() + timedelta(days=20))):
             db.add(CompOffRequest(employee_id=sample_employee.id, earned_date=date.today() - timedelta(days=7), requested_date=date.today() + timedelta(days=20), reason="Sample comp-off request", status="pending"))
 

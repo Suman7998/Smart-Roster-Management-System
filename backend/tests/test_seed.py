@@ -1,11 +1,25 @@
 from datetime import date
 
 import scripts.seed as seed_module
-from app.models import Brand, BrandProcess, Employee, EmployeeAssignment, Organization, Pod, Process, UserProfile
+from app.models import (
+    Brand,
+    BrandProcess,
+    CoverageRequirement,
+    Employee,
+    EmployeeAssignment,
+    LeaveRequest,
+    Organization,
+    Pod,
+    Process,
+    Shift,
+    UserProfile,
+)
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base
+from app.schemas import RosterGenerateInput
+from app.services.scheduler import generate_month
 
 
 def test_demo_seed_is_idempotent_and_has_required_scale(monkeypatch):
@@ -15,6 +29,26 @@ def test_demo_seed_is_idempotent_and_has_required_scale(monkeypatch):
     monkeypatch.setattr(seed_module, "SessionLocal", session_factory)
 
     seed_module.seed()
+
+    # Simulate the old production seed: Lumen NDR's default was changed, but its
+    # existing base coverage rule still referenced the eight-hour DAY shift.
+    with Session(engine) as db:
+        org = db.scalar(select(Organization).where(Organization.name == "DataStraw Demo Operations"))
+        lumen = db.scalar(select(Brand).where(Brand.organization_id == org.id, Brand.code == "LUMEN"))
+        ndr = db.scalar(select(Process).where(Process.organization_id == org.id, Process.code == "NDR"))
+        relation = db.scalar(select(BrandProcess).where(BrandProcess.brand_id == lumen.id, BrandProcess.process_id == ndr.id))
+        coverage = db.scalar(select(CoverageRequirement).where(
+            CoverageRequirement.brand_process_id == relation.id,
+            CoverageRequirement.date.is_(None),
+            CoverageRequirement.weekday.is_(None),
+        ))
+        day_shift = db.scalar(select(Shift).where(Shift.organization_id == org.id, Shift.code == "DAY"))
+        coverage.shift_id = day_shift.id
+        legacy_leave = db.scalar(select(LeaveRequest).where(LeaveRequest.reason == "Sample planned leave request"))
+        legacy_leave.reason = "Sample approved leave scenario"
+        legacy_leave.status = "approved"
+        db.commit()
+
     seed_module.seed()
 
     with Session(engine) as db:
@@ -37,6 +71,32 @@ def test_demo_seed_is_idempotent_and_has_required_scale(monkeypatch):
         cedar = db.scalar(select(Brand).where(Brand.organization_id == org.id, Brand.code == "CEDAR"))
         overrides = list(db.scalars(select(BrandProcess).where(BrandProcess.brand_id == cedar.id)))
         assert {tuple(row.calendar_days) for row in overrides} == {(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)}
+
+        sample_leave = db.scalar(select(LeaveRequest).where(LeaveRequest.reason == "Sample planned leave request"))
+        assert sample_leave is not None
+        assert sample_leave.status == "pending"
+
+        lumen = db.scalar(select(Brand).where(Brand.organization_id == org.id, Brand.code == "LUMEN"))
+        ndr = db.scalar(select(Process).where(Process.organization_id == org.id, Process.code == "NDR"))
+        lumen_ndr = db.scalar(select(BrandProcess).where(BrandProcess.brand_id == lumen.id, BrandProcess.process_id == ndr.id))
+        coverage = db.scalar(select(CoverageRequirement).where(
+            CoverageRequirement.brand_process_id == lumen_ndr.id,
+            CoverageRequirement.date.is_(None),
+            CoverageRequirement.weekday.is_(None),
+        ))
+        ndr_lite = db.scalar(select(Shift).where(Shift.organization_id == org.id, Shift.code == "NDR-LITE"))
+        assert lumen_ndr.default_shift_id == ndr_lite.id
+        assert coverage.shift_id == ndr_lite.id
+
+        generated = generate_month(
+            db,
+            org.id,
+            RosterGenerateInput(year=sample_leave.start_date.year, month=sample_leave.start_date.month),
+        )
+        assert generated["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+        assert generated["validation"]["valid"] is True
+        assert generated["validation"]["critical_count"] == 0
+        assert len(generated["pending_leave_warnings"]) == 1
 
     Base.metadata.drop_all(engine)
     engine.dispose()

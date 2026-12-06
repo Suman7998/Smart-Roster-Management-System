@@ -102,7 +102,7 @@ BEGIN
   WITH links(brand_code,process_code,shift_code,days,holiday_policy) AS (VALUES
     ('URB','CS','CS-SHORT',NULL::json,'open'),('URB','ACC','ACC-SHORT',NULL::json,'open'),('URB','NDR','NDR-SHORT',NULL::json,'open'),
     ('NORTH','CS','DAY',NULL::json,NULL),('LUMEN','CS','DAY','[0,1,2,3,4,5,6]'::json,'closed'),
-    ('LUMEN','NDR','DAY','[0,1,2,3,4,5]'::json,'closed'),('CEDAR','CS','DAY','[0,1,2,3,4]'::json,NULL),
+    ('LUMEN','NDR','NDR-LITE','[0,1,2,3,4,5]'::json,'closed'),('CEDAR','CS','DAY','[0,1,2,3,4]'::json,NULL),
     ('CEDAR','NDR','NDR-LITE','[0,1,2,3,4,5]'::json,NULL),
     ('MINT','CS','DAY',NULL::json,NULL),('TERRA','ACC','DAY',NULL::json,NULL),('BLOOM','RET','DAY',NULL::json,NULL),
     ('MELLOW','NDR','DAY',NULL::json,NULL),('PAPER','QA','DAY',NULL::json,NULL),('CIRRUS','BKO','DAY',NULL::json,NULL),
@@ -115,6 +115,24 @@ BEGIN
   JOIN processes p ON p.organization_id=org_id AND p.code=l.process_code
   JOIN shifts s ON s.organization_id=org_id AND s.code=l.shift_code
   ON CONFLICT (brand_id, process_id) DO NOTHING;
+
+  -- Keep existing demo installs aligned with the six-day, two-hour NDR window.
+  UPDATE brand_processes bp
+  SET default_shift_id=s.id
+  FROM brands b, processes p, shifts s
+  WHERE bp.brand_id=b.id AND bp.process_id=p.id
+    AND b.organization_id=org_id AND b.code='LUMEN'
+    AND p.organization_id=org_id AND p.code='NDR'
+    AND s.organization_id=org_id AND s.code='NDR-LITE';
+
+  -- Keep existing default coverage rules aligned with each process's configured shift.
+  UPDATE coverage_requirements cr
+  SET shift_id=bp.default_shift_id
+  FROM brand_processes bp
+  JOIN brands b ON b.id=bp.brand_id
+  WHERE cr.brand_process_id=bp.id AND b.organization_id=org_id
+    AND cr.date IS NULL AND cr.weekday IS NULL
+    AND cr.shift_id IS DISTINCT FROM bp.default_shift_id;
 
   WITH staff(employee_code,brand_code,process_code,allocation_percent) AS (VALUES
     ('DS-001','URB','CS',40),('DS-001','URB','ACC',30),('DS-001','URB','NDR',30),
@@ -139,10 +157,18 @@ BEGIN
   WHERE b.organization_id=org_id
     AND NOT EXISTS (SELECT 1 FROM coverage_requirements cr WHERE cr.brand_process_id=bp.id AND cr.date IS NULL AND cr.weekday IS NULL);
 
+  -- Older demo seeds accidentally approved this request, making the only MINT
+  -- assignee unavailable and the default company-wide month unsatisfiable.
+  UPDATE leave_requests l
+  SET reason='Sample planned leave request', status='pending'
+  FROM employees e
+  WHERE l.employee_id=e.id AND e.organization_id=org_id AND e.employee_code='DS-010'
+    AND l.reason='Sample approved leave scenario';
+
   INSERT INTO leave_requests (id,employee_id,leave_type,start_date,end_date,reason,status,created_at)
-  SELECT gen_random_uuid(), e.id, 'planned', current_date + 4, current_date + 4, 'Sample approved leave scenario', 'approved', now()
+  SELECT gen_random_uuid(), e.id, 'planned', current_date + 4, current_date + 4, 'Sample planned leave request', 'pending', now()
   FROM employees e WHERE e.organization_id=org_id AND e.employee_code='DS-010'
-    AND NOT EXISTS (SELECT 1 FROM leave_requests l WHERE l.employee_id=e.id AND l.start_date=current_date + 4 AND l.reason='Sample approved leave scenario');
+    AND NOT EXISTS (SELECT 1 FROM leave_requests l WHERE l.employee_id=e.id AND l.reason='Sample planned leave request');
 END $$;
 
 COMMIT;
