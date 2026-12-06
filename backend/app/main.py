@@ -195,6 +195,9 @@ async def _scheduling_worker():
 
 @asynccontextmanager
 async def lifespan(_app):
+    if getattr(_app.state, "disable_scheduling_worker", False):
+        yield
+        return
     worker = asyncio.create_task(_scheduling_worker())
     try:
         yield

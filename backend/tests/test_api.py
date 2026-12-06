@@ -1,5 +1,4 @@
 from collections.abc import Generator
-import time as time_module
 from datetime import date, time
 
 import pytest
@@ -10,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base, get_db
 from app.core.security import issue_local_token
-from app.main import _mark_interrupted_jobs_failed, app
+from app.main import _claim_scheduling_job, _execute_scheduling_job, _mark_interrupted_jobs_failed, app
 from app.models import (
     Brand,
     BrandProcess,
@@ -44,6 +43,7 @@ def api_client() -> Generator[tuple[TestClient, str], None, None]:
         session.commit()
         token = issue_local_token(user)
     app.state.test_session_factory = session_factory
+    app.state.disable_scheduling_worker = True
 
     def override_db():
         with session_factory() as session:
@@ -54,6 +54,7 @@ def api_client() -> Generator[tuple[TestClient, str], None, None]:
         yield client, token
     app.dependency_overrides.clear()
     del app.state.test_session_factory
+    del app.state.disable_scheduling_worker
     Base.metadata.drop_all(engine)
     engine.dispose()
 
@@ -236,13 +237,9 @@ def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, 
 
     assert response.status_code == 202
     job_id = response.json()["job_id"]
-    deadline = time_module.monotonic() + 5
-    completed = None
-    while time_module.monotonic() < deadline:
-        completed = client.get(f"/api/scheduling-jobs/{job_id}", headers={"Authorization": f"Bearer {token}"}).json()
-        if completed["status"] in {"succeeded", "failed"}:
-            break
-        time_module.sleep(0.02)
+    assert _claim_scheduling_job() == job_id
+    _execute_scheduling_job(job_id)
+    completed = client.get(f"/api/scheduling-jobs/{job_id}", headers={"Authorization": f"Bearer {token}"}).json()
     assert completed and completed["status"] == "succeeded"
     assert invoked["baseline_version_id"] == base_id
     assert invoked["affected_start"] == date(2026, 12, 3)
