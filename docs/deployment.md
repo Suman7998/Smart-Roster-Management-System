@@ -4,12 +4,12 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Commit `d9c7898` is pushed. All three hosted CI jobs passed in [run 47628840064](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47628840064). |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Runtime source `532cc78` passed all three hosted CI jobs in [run 47629104875](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47629104875). |
 | Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled; the last verified security advisor had no RLS-disabled public tables. The user confirmed the final manual Auth security action, but this session cannot read the Supabase billing/Auth setting back. |
-| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public site is available and serves the frontend built from the latest push. |
-| API | [Render API](https://smart-roster-api-xsch.onrender.com) | HTTP 200; `/health` confirms PostgreSQL connectivity but still reports revision `ba14a0cb0b03`. Scheduler, holiday and coverage-rule changes are awaiting a new API deployment. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public site returns HTTP 200. The API CORS preflight allows this origin. |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | Latest deployment is `532cc78`; `/health` reports revision `532cc780cf9d` and PostgreSQL connected. `/openapi.json` returns 60 paths. |
 
-The dedicated Supabase project is healthy. The requested Super Admin Auth account exists and is confirmed, but the user reports the invitation link they opened had expired. Use the account password if already set or **Forgot?** on the login page to request a recovery email. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security).
+The dedicated Supabase project is healthy. The requested Super Admin Auth account exists and is confirmed, but the invitation link the user opened expired. Use the account password if already set or **Forgot?** on the login page to request a recovery email. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security).
 
 ## Supabase Auth settings
 
@@ -48,13 +48,13 @@ on conflict (id) do update set
   active = true;
 ```
 
-After setup, sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. In an earlier production session, December 2026 UrbanWear generated version 2 with 93 saved entries, `OPTIMAL` status, and independent validation passed. The latest local seeded December 2026 company-wide solve now returns `OPTIMAL`, 485 assignments, and an independently valid draft with zero critical/error findings. That result includes 24 soft preferred-off warnings. The current API changes are not deployed yet, so rerun the production solve after deployment. No password is stored in this repository or this report.
+In an earlier production session, December 2026 UrbanWear generated version 2 with 93 saved entries, `OPTIMAL` status, and independent validation passed. After deployment `532cc78`, the API health, PostgreSQL connection, OpenAPI schema, frontend availability and CORS were rechecked. A new authenticated roster solve has not been run after this release. The latest local seeded December 2026 company-wide solve returns `OPTIMAL`, 485 assignments, and an independently valid draft with zero critical/error findings; it includes 24 soft preferred-off warnings. No password is stored in this repository or this report.
 
 ## Render API
 
-Render service: `smart-roster-api-xsch.onrender.com` (`srv-dca4m76k1f9s738p1o60`), workspace `Suman`, branch `main`, root directory `backend`, free instance, automatic deploy on push. Configuration is in `backend/render.yaml`. Keep `AUTH_MODE=supabase`; local demo login is for development only. Do not set a legacy JWT secret: API verification uses Supabase JWKS.
+Render service: `smart-roster-api-xsch.onrender.com` (`srv-dca4m76k1f9s738p1o60`), workspace `Suman`, branch `main`, root directory `backend`, free instance. Configuration is in `backend/render.yaml`. Keep `AUTH_MODE=supabase`; local demo login is for development only. Do not set a legacy JWT secret: API verification uses Supabase JWKS.
 
-The API is deployed from `main` and `/health` reports revision `ba14a0cb0b03`, with PostgreSQL connected. `/openapi.json` includes queued generation, job status and reoptimization; a CORS preflight from the production Vercel origin succeeded. The current workload and holiday-service code requires a new Render deployment.
+The API was manually deployed from `main` at `532cc78`. `/health` reports revision `532cc780cf9d`, with PostgreSQL connected. `/openapi.json` returns 60 paths, including queued generation, job status and reoptimization. A CORS preflight from the production Vercel origin succeeded. A new authenticated roster solve has not been run after this deployment.
 
 Check:
 
