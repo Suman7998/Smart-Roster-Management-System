@@ -134,6 +134,29 @@ def test_profile_route_resolves_signed_local_session(api_client):
     assert "rosters:generate" in response.json()["permissions"]
 
 
+def test_create_pod_validates_employee_lead_and_duplicate_code(api_client):
+    client, token = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        lead = Employee(organization_id=org.id, employee_code="POD-LEAD", full_name="Pod Lead", email="pod-lead@example.test")
+        db.add(lead)
+        db.commit()
+        lead_id = lead.id
+
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post("/api/pods", headers=headers, json={"code": "POD-SUPPORT", "name": "Support", "lead_employee_id": lead_id})
+    assert created.status_code == 200, created.text
+    assert created.json()["lead_employee_id"] == lead_id
+
+    invalid_lead = client.post("/api/pods", headers=headers, json={"code": "POD-INVALID", "name": "Invalid lead", "lead_employee_id": "POD-LEAD"})
+    assert invalid_lead.status_code == 422
+    assert invalid_lead.json()["detail"] == "Choose the pod lead from the employee list"
+
+    duplicate = client.post("/api/pods", headers=headers, json={"code": "pod-support", "name": "Duplicate"})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == "A pod with this code already exists in your organization"
+
+
 def test_roster_detail_includes_employee_pod_scope(api_client):
     client, token = api_client
     with app.state.test_session_factory() as db:

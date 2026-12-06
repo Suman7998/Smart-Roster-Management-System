@@ -3,6 +3,7 @@ import csv
 import io
 import logging
 import os
+import uuid
 from calendar import monthrange
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
@@ -569,11 +570,29 @@ def list_pods(db: Session = Depends(get_db), user: UserProfile = Depends(current
 
 @app.post("/api/pods")
 def create_pod(payload: PodInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
+    code = payload.code.strip()
+    name = payload.name.strip()
+    if not code or not name:
+        raise HTTPException(422, "Pod code and name are required")
+    duplicate = db.scalar(select(Pod.id).where(Pod.organization_id == user.organization_id, func.lower(Pod.code) == code.lower()).limit(1))
+    if duplicate:
+        raise HTTPException(409, "A pod with this code already exists in your organization")
+    lead_employee_id = payload.lead_employee_id
     if payload.lead_employee_id:
-        _scope_employee(db, user, payload.lead_employee_id)
-    entity = Pod(organization_id=user.organization_id, **payload.model_dump())
+        try:
+            lead_employee_id = str(uuid.UUID(payload.lead_employee_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise HTTPException(422, "Choose the pod lead from the employee list") from exc
+        lead = _scope_employee(db, user, lead_employee_id)
+        if not lead.active or lead.status != "active":
+            raise HTTPException(422, "The pod lead must be an active employee")
+    entity = Pod(organization_id=user.organization_id, code=code, name=name, lead_employee_id=lead_employee_id, active=payload.active)
     db.add(entity)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "A pod with this code already exists in your organization") from exc
     _audit(db, user, "pod.created", "pod", entity.id)
     db.commit()
     db.refresh(entity)
