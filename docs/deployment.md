@@ -4,7 +4,7 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Commit `2b7167f` is pushed. Backend and frontend hosted checks passed; the PostgreSQL browser job timed out in the form-writing coverage check. That smoke check is now read-only and serial; the new revision awaits CI rerun. |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Commit `d9c7898` is pushed. All three hosted CI jobs passed in [run 47628840064](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47628840064). |
 | Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled; the last verified security advisor had no RLS-disabled public tables. The user confirmed the final manual Auth security action, but this session cannot read the Supabase billing/Auth setting back. |
 | Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Public site is available and serves the frontend built from the latest push. |
 | API | [Render API](https://smart-roster-api-xsch.onrender.com) | HTTP 200; `/health` confirms PostgreSQL connectivity but still reports revision `ba14a0cb0b03`. Scheduler, holiday and coverage-rule changes are awaiting a new API deployment. |
