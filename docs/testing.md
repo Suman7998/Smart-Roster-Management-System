@@ -14,14 +14,15 @@
 | Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, comp-off workflow, and roster-calendar screen against a temporary seeded SQLite database. |
 | Local CP-SAT scenario | Passed | 36-person seed, UrbanWear scope: `OPTIMAL`, 93 assignments, validator valid, zero critical/error findings; 12 preferred-off warnings. |
 | Supabase schema/RLS | Applied | Dedicated project has schema, seed, RLS, Auth hook, dedicated API role, and Alembic marker. The last security advisor read showed no RLS-disabled public tables. The user confirmed a later Auth security change, but the current setting cannot be read back through the available connection. |
-| Live frontend deployment | Passed | Vercel reported deployment for source `f1a74d8` completed successfully; the public URL returns HTTP 200. |
-| Render API health | Partial | `/health` returns HTTP 200 and confirms PostgreSQL connectivity; `/openapi.json` includes reoptimization. The public response still lacks the `revision` field added in `f1a74d8`, so the latest backend code is not confirmed live yet. |
+| Live frontend deployment | Passed | Public Vercel site loads the latest roster scope controls and returns HTTP 200. Frontend commits `890faa8` and `abf613b` passed hosted CI. |
+| Render API health | Passed | `/health` returns HTTP 200, confirms PostgreSQL connectivity, and reports revision `189c1a9ae75b`; `/openapi.json` includes reoptimization. |
 | Production CORS/API routing | Passed | An OPTIONS preflight from the production Vercel origin returned HTTP 200 and the expected `Access-Control-Allow-Origin`. |
-| Hosted GitHub Actions CI | Passed | [Run 47601929576](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47601929576) passed backend checks, frontend checks, and PostgreSQL-backed Playwright for `f1a74d8`. |
-| Production Supabase login/API | Not verified | The first Super Admin invitation was issued and its profile linked to the seeded organization. A real authenticated production session is still needed to verify sign-in and role-protected workflows. |
-| Live CP-SAT roster generation | Not verified in production | A real local CP-SAT solve passes; a production solve needs authenticated access and the latest backend commit deployed on Render. |
+| Hosted GitHub Actions CI | Passed | [Run 47608330090](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47608330090) passed for `abf613b`; it includes the backend, frontend, and PostgreSQL-backed Playwright jobs. |
+| Production Supabase login/API | Passed | The invited Super Admin signed in successfully, the UI reported `Database connected`, and role-protected planner features loaded. |
+| Live CP-SAT roster generation | Passed for scoped roster | December 2026 UrbanWear generated version 2: `OPTIMAL`, 93 saved entries, independent validation passed, and zero critical/error findings. The result remains a draft. |
+| All-brand sample roster | Infeasible | The full-company solve correctly reports the combined sample staffing/coverage gaps instead of publishing an invalid schedule. Review brand assignments, availability, and coverage requirements or generate a feasible brand scope. |
 
-Backend checks used the pure-Python SQLAlchemy test environment because Windows application control blocks the native SQLAlchemy extension in the general Python installation. Local Playwright used an isolated temporary SQLite database; hosted CI also passed its PostgreSQL-backed smoke flow. These results do not substitute for a live authenticated Supabase API/solver check.
+Backend checks used the pure-Python SQLAlchemy test environment because Windows application control blocks the native SQLAlchemy extension in the general Python installation. Local Playwright used an isolated temporary SQLite database; hosted CI also passed its PostgreSQL-backed smoke flow. CI does not exercise the live Supabase tenant; the real Super Admin session and scoped production solver were checked separately in the browser above.
 
 ## Commands
 
@@ -52,4 +53,4 @@ The E2E configuration starts the API and Vite server and defaults to a local Pos
 
 ## Coverage limits
 
-The current E2E suite is a single manager navigation smoke flow. Automated tests do not yet cover all five user roles end-to-end, the complete approval/publish lifecycle, every date-window solver edge case, or live Supabase Auth. The deployed PostgreSQL-backed API health and route availability are verified, but the latest backend source, authenticated database workflows, and a production roster solve remain unverified until Render serves `f1a74d8` and a real user session is available.
+The current E2E suite is a single manager navigation smoke flow. Automated tests do not yet cover all five user roles end-to-end, the complete approval/publish lifecycle, every date-window solver edge case, or live Supabase Auth. A real Super Admin production session and scoped roster solve have now been verified manually. The all-brand demo scenario remains infeasible and still needs its staffing/configuration gaps resolved before it can produce a valid full-company schedule.
