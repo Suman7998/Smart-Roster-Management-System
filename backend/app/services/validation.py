@@ -20,7 +20,12 @@ from app.models import (
     RosterVersion,
     Shift,
 )
-from app.services.calendars import calendar_open, coverage_for_date
+from app.services.calendars import (
+    calendar_open,
+    coverage_for_date,
+    optional_coverage_applies,
+    reduced_coverage_applies,
+)
 
 
 def _conflict(kind: str, severity: str, day: date | None, description: str, **fields) -> dict:
@@ -172,7 +177,14 @@ def validate_version(db: Session, version_id: str) -> dict:
         while day < end:
             exception = exceptions.get(day)
             if calendar_open(day, brand, relation, holiday_rows, exception):
-                required, _ = coverage_for_date(day, relation, reqs, exception)
+                required, max_staff, _ = coverage_for_date(
+                    day,
+                    relation,
+                    reqs,
+                    exception,
+                    reduced=reduced_coverage_applies(day, brand, relation, holiday_rows),
+                    optional=optional_coverage_applies(day, brand, relation, holiday_rows),
+                )
                 actual = sum(
                     1
                     for a in assignments
@@ -185,6 +197,18 @@ def validate_version(db: Session, version_id: str) -> dict:
                     scoped_employees = {key: value for key, value in employees.items() if key in scoped_employee_ids}
                     candidates = _recommendations(db, relation, day, scoped_employees, blocked_dates, leaves, links, assignments, version.id)
                     conflicts.append(_conflict("coverage_gap", "critical", day, f"{brand.name} is short {missing} qualified staff member{'s' if missing != 1 else ''} for this process.", brand_id=brand.id, process_id=relation.process_id, required=required, actual=actual, missing=missing, recommendations=candidates))
+                if max_staff is not None and actual > max_staff:
+                    conflicts.append(_conflict(
+                        "coverage_excess",
+                        "critical",
+                        day,
+                        f"{brand.name} has {actual} assigned staff for this process, above the configured maximum of {max_staff}.",
+                        brand_id=brand.id,
+                        process_id=relation.process_id,
+                        required=required,
+                        maximum=max_staff,
+                        actual=actual,
+                    ))
             day += timedelta(days=1)
 
     violations = [c for c in conflicts if c["severity"] in {"critical", "error"}]

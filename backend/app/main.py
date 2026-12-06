@@ -63,7 +63,12 @@ from app.schemas import (
     UserProfileInput,
 )
 from app.services.scheduler import generate_month
-from app.services.calendars import calendar_open, coverage_for_date
+from app.services.calendars import (
+    calendar_open,
+    coverage_for_date,
+    optional_coverage_applies,
+    reduced_coverage_applies,
+)
 from app.services.validation import validate_version
 
 logger = logging.getLogger(__name__)
@@ -920,8 +925,6 @@ def list_coverage(db: Session = Depends(get_db), user: UserProfile = Depends(cur
 @app.post("/api/coverage-requirements")
 def create_coverage(payload: CoverageInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
     _scope_brand_process(db, user, payload.brand_process_id)
-    if payload.date is None and payload.weekday is None:
-        raise HTTPException(422, "Set either a specific date or a weekday")
     if payload.max_staff is not None and payload.max_staff < payload.min_staff:
         raise HTTPException(422, "Maximum staffing cannot be below minimum staffing")
     if payload.shift_id:
@@ -946,10 +949,6 @@ def update_coverage(requirement_id: str, payload: GenericUpdate, db: Session = D
     values = dict(payload.values)
     if "date" in values and isinstance(values["date"], str):
         values["date"] = date.fromisoformat(values["date"]) if values["date"] else None
-    weekday = values.get("weekday", requirement.weekday)
-    day_date = values.get("date", requirement.date)
-    if day_date is None and weekday is None:
-        raise HTTPException(422, "Set either a specific date or a weekday")
     minimum = values.get("min_staff", requirement.min_staff)
     maximum = values.get("max_staff", requirement.max_staff)
     if maximum is not None and maximum < minimum:
@@ -1856,12 +1855,20 @@ def coverage_report(
             exception = exceptions.get((relation.id, day))
             assigned = counts.get((relation.id, day), 0)
             if calendar_open(day, brand, relation, holidays, exception):
-                required, _ = coverage_for_date(day, relation, requirements, exception)
+                required, max_staff, _ = coverage_for_date(
+                    day,
+                    relation,
+                    requirements,
+                    exception,
+                    reduced=reduced_coverage_applies(day, brand, relation, holidays),
+                    optional=optional_coverage_applies(day, brand, relation, holidays),
+                )
                 status = "covered" if assigned >= required else "gap"
             else:
                 required = 0
+                max_staff = None
                 status = "over" if assigned else "closed"
-            cells.append({"day": day.day, "required": required, "assigned": assigned, "status": status})
+            cells.append({"day": day.day, "required": required, "maximum": max_staff, "assigned": assigned, "status": status})
             day += timedelta(days=1)
         rows.append({
             "brand_id": brand.id,

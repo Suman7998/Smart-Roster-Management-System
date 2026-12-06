@@ -23,7 +23,12 @@ from app.models import (
     Shift,
 )
 from app.schemas import RosterGenerateInput
-from app.services.calendars import calendar_open
+from app.services.calendars import (
+    calendar_open,
+    coverage_for_date,
+    optional_coverage_applies,
+    reduced_coverage_applies,
+)
 from app.services.scheduler import generate_month
 from app.services.time_utils import shift_minutes
 from app.services.validation import validate_version
@@ -76,6 +81,46 @@ def test_holiday_closes_only_its_matching_calendar_date():
     assert not calendar_open(date(2026, 12, 25), brand, relation, [holiday])
 
 
+def test_reduced_holiday_coverage_halves_staffing_and_approved_exception_overrides_it():
+    day = date(2026, 12, 25)
+    brand = Brand(organization_id="00000000-0000-0000-0000-000000000001", code="X", name="Example", calendar_days=list(range(7)), holiday_policy="reduced")
+    relation = BrandProcess(brand_id="00000000-0000-0000-0000-000000000002", process_id="00000000-0000-0000-0000-000000000003")
+    holiday = PublicHoliday(organization_id=brand.organization_id, name="Demo day", date=day, region="Fictional", applies_to=["organization"])
+    requirements = [CoverageRequirement(brand_process_id=relation.id, weekday=day.weekday(), min_staff=4, max_staff=6)]
+
+    reduced, reduced_max, _ = coverage_for_date(
+        day,
+        relation,
+        requirements,
+        None,
+        reduced=reduced_coverage_applies(day, brand, relation, [holiday]),
+    )
+    exception = CalendarException(brand_process_id=relation.id, date=day, is_open=True, min_staff=3, approved=True)
+    overridden, overridden_max, _ = coverage_for_date(
+        day,
+        relation,
+        requirements,
+        exception,
+        reduced=reduced_coverage_applies(day, brand, relation, [holiday]),
+    )
+
+    assert reduced == 2
+    assert reduced_max == 6
+    assert overridden == 3
+    assert overridden_max is None
+
+    brand.holiday_policy = "optional"
+    optional, optional_max, _ = coverage_for_date(
+        day,
+        relation,
+        requirements,
+        None,
+        optional=optional_coverage_applies(day, brand, relation, [holiday]),
+    )
+    assert optional == 0
+    assert optional_max == 6
+
+
 def test_independent_validator_reports_gap_and_skilled_backup(db):
     org = Organization(name="Test organization")
     db.add(org)
@@ -92,7 +137,7 @@ def test_independent_validator_reports_gap_and_skilled_backup(db):
     db.flush()
     db.add(EmployeeAssignment(employee_id=employee.id, brand_process_id=relation.id, effective_start=date(2020, 1, 1), allocation_percent=100, active=True))
     db.add(EmployeeAvailability(employee_id=employee.id, date=date(2024, 2, 2), status="unavailable", mandatory=True))
-    db.add(CoverageRequirement(brand_process_id=relation.id, min_staff=1, shift_id=shift.id))
+    db.add(CoverageRequirement(brand_process_id=relation.id, min_staff=1, max_staff=1, shift_id=shift.id))
     roster = Roster(organization_id=org.id, name="February test", year=2024, month=2, status="draft")
     db.add(roster)
     db.flush()
@@ -100,16 +145,19 @@ def test_independent_validator_reports_gap_and_skilled_backup(db):
     db.add(version)
     db.flush()
     db.add(RosterAssignment(roster_version_id=version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2024, 2, 1), shift_id=shift.id))
+    db.add(RosterAssignment(roster_version_id=version.id, employee_id=backup.id, brand_process_id=relation.id, date=date(2024, 2, 1), shift_id=shift.id))
     db.flush()
 
     result = validate_version(db, version.id)
 
     assert result["valid"] is False
-    assert result["critical_count"] == 28
+    assert result["critical_count"] == 30
     gap = next(item for item in result["conflicts"] if item["type"] == "coverage_gap")
     assert gap["required"] == 1 and gap["actual"] == 0
     assert gap["recommendations"][0]["employee_name"] == "Backup worker"
     assert gap["recommendations"][0]["requires_assignment"] is True
+    excess = next(item for item in result["conflicts"] if item["type"] == "coverage_excess")
+    assert excess["maximum"] == 1 and excess["actual"] == 2
 
 
 def test_validator_still_checks_nonholiday_dates_in_a_month_with_a_holiday(db):
@@ -216,3 +264,79 @@ def test_cpsat_generation_and_validator_share_the_saved_brand_scope(db):
         conflict.get("brand_id") == other_brand.id
         for conflict in result["validation"]["conflicts"]
     )
+
+
+def test_cpsat_balances_workload_by_shift_minutes(db):
+    org = Organization(name="Workload fairness organization")
+    db.add(org)
+    db.flush()
+    brand = Brand(organization_id=org.id, code="FAIR-B", name="Fairness brand", calendar_days=[0, 1, 2, 3, 4])
+    process = Process(organization_id=org.id, code="FAIR-P", name="Support")
+    short_shift = Shift(organization_id=org.id, code="FAIR-4H15", name="Short", start_time=time(9, 15), end_time=time(13, 30), break_minutes=0)
+    long_shift = Shift(organization_id=org.id, code="FAIR-7H45", name="Long", start_time=time(9, 15), end_time=time(17), break_minutes=0)
+    db.add_all([brand, process, short_shift, long_shift])
+    db.flush()
+    relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=short_shift.id)
+    workers = [
+        Employee(organization_id=org.id, employee_code=f"FAIR-{index}", full_name=f"Fair worker {index}", email=f"fair-{index}@example.test", weekly_off_days=[], preferred_off_days=[], preferred_shift_ids=[], skills=[])
+        for index in range(2)
+    ]
+    db.add_all([relation, *workers])
+    db.flush()
+    db.add_all([
+        EmployeeAssignment(employee_id=worker.id, brand_process_id=relation.id, effective_start=date(2020, 1, 1), allocation_percent=100)
+        for worker in workers
+    ])
+    day = date(2027, 1, 1)
+    short_day = True
+    while day.month == 1:
+        if day.weekday() < 5:
+            shift = short_shift if short_day else long_shift
+            db.add(CoverageRequirement(brand_process_id=relation.id, date=day, min_staff=1, shift_id=shift.id))
+            short_day = not short_day
+        day = date.fromordinal(day.toordinal() + 1)
+    db.flush()
+
+    result = generate_month(db, org.id, RosterGenerateInput(year=2027, month=1, time_limit_seconds=5))
+
+    assert result["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    version_id = result["version_id"]
+    assigned_minutes = {worker.id: 0 for worker in workers}
+    for assignment in db.query(RosterAssignment).filter_by(roster_version_id=version_id):
+        assigned_minutes[assignment.employee_id] += shift_minutes(db.get(Shift, assignment.shift_id))
+    assert all(assigned_minutes.values())
+    assert max(assigned_minutes.values()) - min(assigned_minutes.values()) <= 15
+
+
+def test_cpsat_can_schedule_optional_holiday_coverage_when_it_improves_fairness(db):
+    org = Organization(name="Optional holiday organization")
+    db.add(org)
+    db.flush()
+    brand = Brand(organization_id=org.id, code="OPT-B", name="Optional brand", calendar_days=[4, 5], holiday_policy="optional")
+    process = Process(organization_id=org.id, code="OPT-P", name="Support")
+    shift = Shift(organization_id=org.id, code="OPT-4H", name="Four hours", start_time=time(9), end_time=time(13), break_minutes=0)
+    db.add_all([brand, process, shift])
+    db.flush()
+    relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id)
+    workers = [
+        Employee(organization_id=org.id, employee_code=f"OPT-{index}", full_name=f"Optional worker {index}", email=f"optional-{index}@example.test", weekly_off_days=[], preferred_off_days=[], preferred_shift_ids=[], skills=[])
+        for index in range(2)
+    ]
+    db.add_all([relation, *workers])
+    db.flush()
+    db.add_all([
+        EmployeeAssignment(employee_id=worker.id, brand_process_id=relation.id, effective_start=date(2020, 1, 1), allocation_percent=100)
+        for worker in workers
+    ])
+    db.add(PublicHoliday(organization_id=org.id, name="Optional day", date=date(2027, 1, 2), region="Fictional", applies_to=["organization"]))
+    db.flush()
+
+    result = generate_month(db, org.id, RosterGenerateInput(year=2027, month=1, time_limit_seconds=5))
+
+    assert result["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    holiday_assignments = db.query(RosterAssignment).filter_by(
+        roster_version_id=result["version_id"],
+        date=date(2027, 1, 2),
+    ).all()
+    assert len(holiday_assignments) == 1
+    assert result["validation"]["valid"] is True

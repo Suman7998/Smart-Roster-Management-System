@@ -23,7 +23,12 @@ from app.models import (
     Shift,
 )
 from app.schemas import RosterGenerateInput
-from app.services.calendars import calendar_open, coverage_for_date
+from app.services.calendars import (
+    calendar_open,
+    coverage_for_date,
+    optional_coverage_applies,
+    reduced_coverage_applies,
+)
 from app.services.time_utils import absolute_span, shift_minutes
 from app.services.validation import validate_version
 
@@ -131,13 +136,13 @@ def generate_month(
     fixed_by_task_day: dict[tuple[str, date], int] = defaultdict(int)
     fixed_weekly_minutes: dict[tuple[str, int, int], int] = defaultdict(int)
     fixed_weekly_caps: dict[tuple[str, int, int], list[int]] = defaultdict(list)
-    fixed_counts: dict[str, int] = defaultdict(int)
+    fixed_workload_minutes: dict[str, int] = defaultdict(int)
     for row in fixed_rows:
         fixed_by_task_day[(row.brand_process_id, row.date)] += 1
-        fixed_counts[row.employee_id] += 1
         fixed_shift = db.get(Shift, row.shift_id)
         if fixed_shift:
             fixed_by_employee[row.employee_id].append((row, fixed_shift))
+            fixed_workload_minutes[row.employee_id] += shift_minutes(fixed_shift)
             iso = row.date.isocalendar()
             fixed_weekly_minutes[(row.employee_id, iso.year, iso.week)] += shift_minutes(fixed_shift)
             for assignment in eligible_by_relation.get(row.brand_process_id, []):
@@ -167,8 +172,16 @@ def generate_month(
         while day < end:
             exception = exceptions.get(day)
             if calendar_open(day, brand, relation, holidays, exception):
-                required, rule_shift_id = coverage_for_date(day, relation, process_requirements, exception)
-                if required > 0:
+                optional_holiday = optional_coverage_applies(day, brand, relation, holidays)
+                required, max_staff, rule_shift_id = coverage_for_date(
+                    day,
+                    relation,
+                    process_requirements,
+                    exception,
+                    reduced=reduced_coverage_applies(day, brand, relation, holidays),
+                    optional=optional_holiday,
+                )
+                if required > 0 or optional_holiday:
                     shift_id = rule_shift_id or relation.default_shift_id
                     if not shift_id and shifts:
                         shift_id = next(iter(shifts))
@@ -205,7 +218,7 @@ def generate_month(
                                 continue
                             variable = model.NewBoolVar(f"x_{task_index}_{employee.id.replace('-', '')[:6]}")
                             task_vars[task_key].append(variable)
-                            variable_info.append({"var": variable, "employee": employee, "relation": relation, "date": day, "shift": shift, "assignment": assignment, "task": task_key})
+                            variable_info.append({"var": variable, "employee": employee, "relation": relation, "date": day, "shift": shift, "assignment": assignment, "task": task_key, "optional_holiday": optional_holiday})
                     else:
                         fixed_count = fixed_by_task_day[(relation.id, day)]
                         if fixed_count < required:
@@ -213,8 +226,6 @@ def generate_month(
                     if not reoptimizing or affected_start <= day <= affected_end:
                         vars_for_task = task_vars[task_key]
                         model.Add(sum(vars_for_task) >= required)
-                        requirements = [r for r in process_requirements if r.date == day] or [r for r in process_requirements if r.date is None and r.weekday == day.weekday()]
-                        max_staff = requirements[-1].max_staff if requirements else None
                         if max_staff is not None:
                             model.Add(sum(vars_for_task) <= max_staff)
             day += timedelta(days=1)
@@ -249,11 +260,10 @@ def generate_month(
         fixed_minutes = fixed_weekly_minutes[(employee_id, iso.year, iso.week)]
         model.Add(fixed_minutes + sum(i["var"] * shift_minutes(i["shift"]) for i in infos) <= limit)
 
-    # Minimize avoidable staffing and balance work with a deterministic weighted objective.
+    # Minimize avoidable staffing first, then balance actual scheduled minutes and honor
+    # employee preferences. The dynamic staffing weight dominates every lower-priority
+    # term, so fairness can never cause excess coverage.
     penalties = []
-    for key, vars_for_task in task_vars.items():
-        # Each variable costs a small amount; this keeps coverage at its minimum unless capped otherwise.
-        penalties.extend(v * 20 for v in vars_for_task)
     for info in variable_info:
         employee = info["employee"]
         if info["date"].weekday() in (employee.preferred_off_days or []):
@@ -262,22 +272,40 @@ def generate_month(
             penalties.append(info["var"] * 3)
         if reoptimizing and (employee.id, info["relation"].id, info["date"], info["shift"].id) not in baseline_keys:
             penalties.append(info["var"] * 40)
-    # Pairwise workload balance; preference costs remain lower than the cost of needless extra staff.
+    # Minimize the difference between the most and least scheduled eligible employees.
+    # Unlike pairwise penalties this does not grow quadratically with organization size.
     employee_variables = defaultdict(list)
     for info in variable_info:
-        employee_variables[info["employee"].id].append(info["var"])
+        employee_variables[info["employee"].id].append(info)
     loads = {}
-    for employee_id in set(employee_variables) | set(fixed_counts):
-        variables = employee_variables[employee_id]
-        load = model.NewIntVar(0, 7440, f"load_{employee_id.replace('-', '')[:8]}")
-        model.Add(load == fixed_counts[employee_id] + sum(variables))
+    monthly_workload_bound = (end - first).days * 24 * 60
+    max_fixed_workload = max(fixed_workload_minutes.values(), default=0)
+    max_workload = max_fixed_workload + monthly_workload_bound
+    for employee_id in set(employee_variables) | set(fixed_workload_minutes):
+        infos = employee_variables[employee_id]
+        load = model.NewIntVar(0, max_workload, f"load_{employee_id.replace('-', '')[:8]}")
+        model.Add(load == fixed_workload_minutes[employee_id] + sum(
+            info["var"] * shift_minutes(info["shift"])
+            for info in infos
+        ))
         loads[employee_id] = load
-    ids = list(loads)
-    for i, left_id in enumerate(ids):
-        for right_id in ids[i + 1:]:
-            difference = model.NewIntVar(0, 7440, f"balance_{i}_{right_id.replace('-', '')[:4]}")
-            model.AddAbsEquality(difference, loads[left_id] - loads[right_id])
-            penalties.append(difference)
+    if len(loads) > 1:
+        lowest = model.NewIntVar(0, max_workload, "lowest_workload")
+        highest = model.NewIntVar(0, max_workload, "highest_workload")
+        spread = model.NewIntVar(0, max_workload, "workload_spread")
+        model.AddMinEquality(lowest, list(loads.values()))
+        model.AddMaxEquality(highest, list(loads.values()))
+        model.Add(spread == highest - lowest)
+        penalties.append(spread)
+    if variable_info:
+        # Each assignment variable can add at most one preference and one continuity
+        # penalty. Add the full spread bound so one fewer assignment always wins.
+        staffing_weight = len(variable_info) * 50 + max_workload + 1
+        penalties.extend(
+            info["var"] * staffing_weight
+            for info in variable_info
+            if not info["optional_holiday"]
+        )
     model.Minimize(sum(penalties))
 
     solver = cp_model.CpSolver()

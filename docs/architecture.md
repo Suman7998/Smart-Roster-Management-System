@@ -18,11 +18,11 @@ flowchart TB
 
 ## Request flow
 
-1. Authentication establishes a signed token.
+1. Authentication establishes a signed token. Expired or already-used invite links are shown as expired; the user can sign in or request a password reset from the login screen.
 2. `current_user` verifies the token and resolves an active `user_profiles` row.
 3. Write handlers check the role and organization ownership.
 4. Pydantic validates the request; database constraints protect unique and referential integrity.
-5. Roster generation forms a monthly CP-SAT problem, records the solver status and selected assignments, and commits one version.
+5. Roster generation and date-window reoptimization create durable `scheduling_jobs` rows and return immediately. The API process claims queued jobs, updates their stage, forms a monthly CP-SAT problem, records the result and commits a version. The UI polls job state and can reopen successful drafts after a refresh.
 6. The separate validator reads that version from PostgreSQL. The submit and publish transitions run validation again.
 
 ## Deployment shape
@@ -32,4 +32,4 @@ flowchart TB
 - Supabase: PostgreSQL and Auth.
 - Local development: PostgreSQL service from Compose and local signed demo tokens.
 
-The API currently runs solver jobs inline with a timeout. A production deployment handling larger models should use persistent job state and a worker queue.
+Jobs survive page navigation and API restarts, and startup requeues jobs left running by an interrupted process. A single API process executes jobs sequentially; a broker or transactional distributed worker-claiming design is needed before running multiple API replicas. The Render free instance may sleep when idle, and persistent job records do not by themselves guarantee uninterrupted execution during a platform shutdown.

@@ -11,17 +11,19 @@ depends_on = None
 def upgrade():
     # The old SQL seed gave every employee weekend offs. These three shared
     # workers require staggered rotations to cover Northwind and Lumen CS.
-    op.execute("""
-        UPDATE employees AS e
-        SET weekly_off_days = CASE e.employee_code
-            WHEN 'DS-003' THEN '[0,1]'::json
-            WHEN 'DS-004' THEN '[2,3]'::json
-            WHEN 'DS-006' THEN '[0,1]'::json
+    bind = op.get_bind()
+    json_cast = "::json" if bind.dialect.name == "postgresql" else ""
+    op.execute(f"""
+        UPDATE employees
+        SET weekly_off_days = CASE employee_code
+            WHEN 'DS-003' THEN '[0,1]'{json_cast}
+            WHEN 'DS-004' THEN '[2,3]'{json_cast}
+            WHEN 'DS-006' THEN '[0,1]'{json_cast}
         END
-        FROM organizations AS o
-        WHERE e.organization_id = o.id
-          AND o.name = 'DataStraw Demo Operations'
-          AND e.employee_code IN ('DS-003', 'DS-004', 'DS-006')
+        WHERE organization_id = (
+            SELECT id FROM organizations WHERE name = 'DataStraw Demo Operations'
+        )
+          AND employee_code IN ('DS-003', 'DS-004', 'DS-006')
     """)
 
 

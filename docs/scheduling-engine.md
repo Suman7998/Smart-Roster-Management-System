@@ -12,7 +12,9 @@ The model treats a process calendar override as the first recurring schedule sou
 
 ## Objective
 
-The weighted objective minimizes avoidable extra coverage, preferred-off violations, and non-preferred shifts, with pairwise workload difference penalties across employees. Hard constraints are not relaxed to improve preference scores.
+The lexicographic-style weighted objective first minimizes assignments beyond required coverage, then balances total scheduled paid minutes across eligible employees, then accounts for preferred-off days, non-preferred shifts, and assignment continuity during reoptimization. The staffing weight exceeds the maximum possible sum of lower-priority penalties, so workload balance cannot induce overstaffing. Hard constraints are not relaxed to improve preference scores.
+
+Holiday policies are `closed`, `open`, `reduced`, and `optional`. A closed policy suppresses a matching holiday requirement; open uses configured coverage; reduced uses half the configured minimum rounded up (at least one); optional sets no mandatory minimum and caps assignments at the configured maximum or the normal minimum when no maximum is configured. General, weekday, and date-specific coverage rules are resolved in that precedence order, with date-specific rules taking precedence over weekday rules. An approved date exception overrides the holiday policy and can set its own coverage and shift. The coverage report and independent validator use the same holiday rule as the solver.
 
 ## Solver outcomes
 
@@ -31,7 +33,7 @@ The new version is independently validated and can be compared with its source v
 ## Known model limits
 
 - Work is represented at date/shift granularity; it does not model intra-shift process capacity or demand curves.
-- The cross-day rest and weekly-hour validator paths are implemented but need dedicated regression tests before production release.
+- The cross-day rest and weekly-hour validator paths are implemented; further edge-case coverage is still appropriate for production hardening.
 - Backup suggestions can name an otherwise qualified employee; the manager must create the effective assignment before adding them to a draft.
-- The objective's load balancing currently counts assignment variables rather than shift minutes, so unequal shift lengths can skew fairness.
-- The current resolver uses brand/process fields and date exceptions; full organization-calendar association and holiday target edit flows remain incomplete.
+- OperatingCalendar/CalendarRule records are not yet the authoritative resolver; active calendars are still configured through brand/process weekday fields and date exceptions.
+- Holiday records can be created, edited, deactivated, reactivated, and targeted by organization/brand/process. Separate employee opt-in consent for optional holiday shifts is not modeled.

@@ -121,9 +121,9 @@ def test_coverage_report_returns_per_process_daily_heatmap(api_client):
     assert len(body["rows"]) == 1
     assert body["rows"][0]["brand_name"] == "Heatmap Brand"
     cells = {cell["day"]: cell for cell in body["rows"][0]["cells"]}
-    assert cells[1] == {"day": 1, "required": 1, "assigned": 1, "status": "covered"}
-    assert cells[2] == {"day": 2, "required": 1, "assigned": 0, "status": "gap"}
-    assert cells[25] == {"day": 25, "required": 0, "assigned": 0, "status": "closed"}
+    assert cells[1] == {"day": 1, "required": 1, "maximum": None, "assigned": 1, "status": "covered"}
+    assert cells[2] == {"day": 2, "required": 1, "maximum": None, "assigned": 0, "status": "gap"}
+    assert cells[25] == {"day": 25, "required": 0, "maximum": None, "assigned": 0, "status": "closed"}
 
 
 def test_profile_route_resolves_signed_local_session(api_client):
@@ -413,6 +413,10 @@ def test_manager_can_configure_shift_coverage_and_calendar_exceptions(api_client
     updated = client.patch(f"/api/coverage-requirements/{coverage.json()['id']}", headers=headers, json={"values": {"min_staff": 3}})
     assert updated.status_code == 200
     assert updated.json()["min_staff"] == 3
+
+    default_coverage = client.post("/api/coverage-requirements", headers=headers, json={"brand_process_id": relation["id"], "weekday": None, "date": None, "min_staff": 1, "max_staff": 2, "shift_id": shift["id"]})
+    assert default_coverage.status_code == 200
+    assert default_coverage.json()["weekday"] is None and default_coverage.json()["date"] is None
 
     exception = client.post("/api/calendar-exceptions", headers=headers, json={"values": {"brand_process_id": relation["id"], "date": "2026-12-25", "is_open": True, "min_staff": 1, "shift_id": shift["id"], "approved": True}})
     assert exception.status_code == 200

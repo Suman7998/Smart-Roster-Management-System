@@ -5,24 +5,25 @@
 | Check | Result | Scope |
 | --- | --- | --- |
 | Python `compileall` | Passed | Backend and seed modules compile. |
-| Backend Pytest | Passed: 17 tests | API, access scoping, roster version compare/edit, date-window reoptimization request/fallback behavior, validation, saved scope persistence, a real scoped CP-SAT solve, health revision reporting, calendar exceptions, and seed behavior against isolated SQLite. |
-| Alembic and seed | Passed | Fresh temporary SQLite database migrated to head and seeded with 36 employees, 15 brands, 4 pods, and 8 processes. |
+| Backend Pytest | Passed: 25 tests | API, access scoping, roster version compare/edit/reoptimization, validation, real CP-SAT solves, shift-minute workload fairness, reduced and optional holiday coverage, health reporting, calendar exceptions and seed behavior. |
+| Alembic and seed | Passed | Fresh temporary SQLite database migrated to head and seeded with 36 employees, 15 brands, 4 pods, and 8 processes. The legacy weekly-off migration supports PostgreSQL and SQLite. |
 | TypeScript typecheck | Passed | `npm run typecheck`. |
 | ESLint | Passed | `npm run lint`. |
-| Vitest | Passed: 4 tests | Unauthenticated route, roster calendar day detail/navigation, and date-window reoptimization submission behavior. |
+| Vitest | Passed: 6 tests | Unauthenticated route, expired invitation-link messaging, roster calendar day detail/navigation, and date-window reoptimization submission behavior. |
 | Vite production build | Passed | `npm run build`; current local bundle built successfully. |
-| Playwright E2E | Passed: 1 flow | Manager login, dashboard, employee directory, comp-off workflow, and roster-calendar screen against a temporary seeded SQLite database. |
-| Local CP-SAT scenario | Passed | 36-person seed, UrbanWear scope: `OPTIMAL`, 93 assignments, validator valid, zero critical/error findings; 12 preferred-off warnings. |
+| Playwright E2E | Passed: 3 flows across local and hosted runs | Local flows configure every-open-day coverage, then edit, deactivate and reactivate a seeded holiday. Hosted PostgreSQL flow covers manager login, dashboard, employee directory, comp-off and roster screens. |
+| Holiday fairness regression | Passed | Unequal shifts balance by paid minutes; reduced and optional holiday coverage, configured maximum staffing, and approved date overrides have backend regression tests. |
+| Local CP-SAT scenarios | Passed | 36-person seed: UrbanWear scope returned `OPTIMAL`, 93 assignments, valid with zero critical/error findings; company-wide December 2026 returned `OPTIMAL`, 485 assignments, valid with zero critical/error findings and 24 preferred-off warnings. |
 | Supabase schema/RLS | Applied | Dedicated project has schema, seed, RLS, Auth hook, dedicated API role, and Alembic marker. The last security advisor read showed no RLS-disabled public tables. The user confirmed a later Auth security change, but the current setting cannot be read back through the available connection. |
 | Live frontend deployment | Passed | Public Vercel site loads the latest roster scope controls and returns HTTP 200. Frontend commits `890faa8` and `abf613b` passed hosted CI. |
-| Render API health | Passed | `/health` returns HTTP 200, confirms PostgreSQL connectivity, and reports revision `189c1a9ae75b`; `/openapi.json` includes reoptimization. |
+| Render API health | Passed | `/health` returns HTTP 200, confirms PostgreSQL connectivity, and reports revision `ba14a0cb0b03`; `/openapi.json` includes queued generation, job status, and reoptimization. |
 | Production CORS/API routing | Passed | An OPTIONS preflight from the production Vercel origin returned HTTP 200 and the expected `Access-Control-Allow-Origin`. |
-| Hosted GitHub Actions CI | Passed | [Run 47608330090](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47608330090) passed for `abf613b`; it includes the backend, frontend, and PostgreSQL-backed Playwright jobs. |
-| Production Supabase login/API | Passed | The invited Super Admin signed in successfully, the UI reported `Database connected`, and role-protected planner features loaded. |
+| Hosted GitHub Actions CI | Passed on prior deployed code | [Run 47623561150](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47623561150) passed for `ba14a0c`; workspace changes still need a new run. |
+| Supabase Auth account | Confirmed | The requested Super Admin account exists and is confirmed. The original invite link expired; use a set password or the login page's **Forgot?** recovery flow. |
 | Live CP-SAT roster generation | Passed for scoped roster | December 2026 UrbanWear generated version 2: `OPTIMAL`, 93 saved entries, independent validation passed, and zero critical/error findings. The result remains a draft. |
-| All-brand sample roster | Infeasible | The full-company solve correctly reports the combined sample staffing/coverage gaps instead of publishing an invalid schedule. Review brand assignments, availability, and coverage requirements or generate a feasible brand scope. |
+| Production full-company roster | Pending post-deploy verification | The latest local seeded solve is feasible and independently valid after the scheduler fixes. The previously deployed API predates those fixes. |
 
-Backend checks used the pure-Python SQLAlchemy test environment because Windows application control blocks the native SQLAlchemy extension in the general Python installation. Local Playwright used an isolated temporary SQLite database; hosted CI also passed its PostgreSQL-backed smoke flow. CI does not exercise the live Supabase tenant; the real Super Admin session and scoped production solver were checked separately in the browser above.
+Backend checks used the project's pure-Python test environment. Local Playwright used an isolated temporary SQLite database; hosted CI exercises PostgreSQL. CI does not exercise the live Supabase tenant; the Auth account status and earlier scoped production solver run were checked separately. The local browser test modified the tracked `docs/screenshots/employee-directory.png`, which is user-owned and must not be staged with this work.
 
 ## Commands
 
@@ -49,8 +50,8 @@ The E2E configuration starts the API and Vite server and defaults to a local Pos
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs the backend checks, frontend type/lint/unit/build checks, and the seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. Application code commit `f1a74d8` passed all three jobs: [GitHub Actions run 47601929576](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47601929576).
+`.github/workflows/ci.yml` runs backend compile/tests, frontend type/lint/unit/build checks, and a seeded PostgreSQL-backed Playwright flow for pushes to `main` and pull requests. The deployed `ba14a0c` revision passed all three jobs in [run 47623561150](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47623561150). The current workspace changes need a new hosted run.
 
 ## Coverage limits
 
-The current E2E suite is a single manager navigation smoke flow. Automated tests do not yet cover all five user roles end-to-end, the complete approval/publish lifecycle, every date-window solver edge case, or live Supabase Auth. A real Super Admin production session and scoped roster solve have now been verified manually. The all-brand demo scenario remains infeasible and still needs its staffing/configuration gaps resolved before it can produce a valid full-company schedule.
+Automated tests do not yet cover all five user roles end-to-end, the complete approval/publish lifecycle, every date-window solver edge case, or live Supabase Auth. Full-company demo settings may produce an infeasible solve; review coverage and staffing findings before expecting an approvable or publishable full-company roster.
