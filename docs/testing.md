@@ -48,7 +48,7 @@ The E2E configuration starts the API and Vite server and defaults to a local Pos
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs the backend checks, frontend type/lint/unit/build checks, and the seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. The latest hosted run on `f1a74d8` passed all three jobs: [GitHub Actions run 47601929576](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47601929576).
+`.github/workflows/ci.yml` runs the backend checks, frontend type/lint/unit/build checks, and the seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. Application code commit `f1a74d8` passed all three jobs: [GitHub Actions run 47601929576](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47601929576).
 
 ## Coverage limits
 
