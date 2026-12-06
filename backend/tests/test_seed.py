@@ -47,6 +47,9 @@ def test_demo_seed_is_idempotent_and_has_required_scale(monkeypatch):
         legacy_leave = db.scalar(select(LeaveRequest).where(LeaveRequest.reason == "Sample planned leave request"))
         legacy_leave.reason = "Sample approved leave scenario"
         legacy_leave.status = "approved"
+        for code in ("DS-003", "DS-004", "DS-006"):
+            legacy_employee = db.scalar(select(Employee).where(Employee.organization_id == org.id, Employee.employee_code == code))
+            legacy_employee.weekly_off_days = [5, 6]
         db.commit()
 
     seed_module.seed()
@@ -59,6 +62,10 @@ def test_demo_seed_is_idempotent_and_has_required_scale(monkeypatch):
         assert db.scalar(select(func.count()).select_from(Pod).where(Pod.organization_id == org.id)) == 4
         assert db.scalar(select(func.count()).select_from(Process).where(Process.organization_id == org.id)) == 8
         assert db.scalar(select(func.count()).select_from(UserProfile).where(UserProfile.organization_id == org.id)) == 4
+        assert {
+            code: db.scalar(select(Employee.weekly_off_days).where(Employee.organization_id == org.id, Employee.employee_code == code))
+            for code in ("DS-003", "DS-004", "DS-006")
+        } == {"DS-003": [0, 1], "DS-004": [2, 3], "DS-006": [0, 1]}
         allocations = list(db.scalars(select(EmployeeAssignment).where(EmployeeAssignment.active.is_(True))))
         totals = {}
         for row in allocations:

@@ -86,6 +86,17 @@ BEGIN
   ) AS v(n,code,full_name,skills)
   ON CONFLICT (organization_id, employee_code) DO NOTHING;
 
+  -- Preserve the intended rotational weekday offs for shared Northwind and
+  -- Lumen CS coverage when upgrading rows created by the earlier SQL seed.
+  UPDATE employees e
+  SET weekly_off_days = CASE e.employee_code
+    WHEN 'DS-003' THEN '[0,1]'::json
+    WHEN 'DS-004' THEN '[2,3]'::json
+    WHEN 'DS-006' THEN '[0,1]'::json
+  END
+  WHERE e.organization_id = org_id
+    AND e.employee_code IN ('DS-003','DS-004','DS-006');
+
   UPDATE pods p SET lead_employee_id=e.id
   FROM employees e
   WHERE p.organization_id=org_id AND e.organization_id=org_id
