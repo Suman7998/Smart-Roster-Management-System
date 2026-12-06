@@ -1,28 +1,17 @@
 name: CI
+
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
 jobs:
   backend:
+    name: Backend checks
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: roster
-          POSTGRES_USER: roster
-          POSTGRES_DB: smart_roster_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U roster -d smart_roster_test"
-          --health-interval 5s --health-timeout 3s --health-retries 10
-    defaults:
-      run:
-        working-directory: backend
-    env:
-      DATABASE_URL: postgresql+psycopg://roster:roster@localhost:5432/smart_roster_test
-      AUTH_MODE: local
-      LOCAL_AUTH_SECRET: test-secret-for-ci-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,44 +19,57 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - run: pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt
+        working-directory: backend
       - run: python -m compileall app scripts
-      - run: alembic upgrade head
+        working-directory: backend
       - run: python -m pytest
+        working-directory: backend
+
   frontend:
+    name: Frontend checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+        working-directory: frontend
       - run: npm run typecheck
-      - run: npm test
+        working-directory: frontend
       - run: npm run lint
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
       - run: npm run build
+        working-directory: frontend
+
   e2e:
+    name: PostgreSQL-backed browser smoke flow
     runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: roster
           POSTGRES_USER: roster
-          POSTGRES_DB: smart_roster_e2e
-        ports: ["5432:5432"]
+          POSTGRES_PASSWORD: roster
+          POSTGRES_DB: smart_roster
+        ports:
+          - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U roster -d smart_roster_e2e"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+          --health-cmd "pg_isready -U roster -d smart_roster"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: postgresql+psycopg://roster:roster@localhost:5432/smart_roster_e2e
+      DATABASE_URL: postgresql+psycopg://roster:roster@localhost:5432/smart_roster
       AUTH_MODE: local
-      LOCAL_AUTH_SECRET: e2e-secret-for-ci-only
+      LOCAL_AUTH_SECRET: ci-only-local-auth-secret-change-before-production
+      FRONTEND_ORIGINS: http://127.0.0.1:5173
+      VITE_API_URL: http://127.0.0.1:8000/api
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,12 +79,14 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: pip install -r requirements.txt
+      - run: python -m pip install -r requirements.txt
         working-directory: backend
-      - run: alembic upgrade head && python -m scripts.seed
+      - run: alembic upgrade head
+        working-directory: backend
+      - run: python -m scripts.seed
         working-directory: backend
       - run: npm ci
         working-directory: frontend
@@ -90,8 +94,3 @@ jobs:
         working-directory: frontend
       - run: npm run test:e2e
         working-directory: frontend
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: roster-e2e-screenshots
-          path: docs/screenshots/*.png

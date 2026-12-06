@@ -6,9 +6,9 @@ DataStraw Smart Roster is a full-stack workforce planning system for multi-brand
 
 The application has a React/TypeScript frontend, FastAPI API, SQLAlchemy models and Alembic migrations, an OR-Tools CP-SAT scheduler, independent roster validation, Supabase JWT verification, local demo authentication, configuration and operations pages, RBAC, version comparison, CSV/XLSX/PDF exports, and responsive layouts.
 
-The source is pushed to [GitHub](https://github.com/Suman7998/Smart-Roster-Management-System). A dedicated Supabase project is active at `https://kmbzujdhxmvwugoyaklx.supabase.co`; its schema, scoped RLS policies, Auth token-hook function, indexes and fictional seed are applied. The Supabase security advisor returned no findings. The frontend is publicly deployed at [smart-roster-management-system-ten.vercel.app](https://smart-roster-management-system-ten.vercel.app). Its public login page returned HTTP 200 and passed a headless browser smoke check.
+The source is pushed to [GitHub](https://github.com/Suman7998/Smart-Roster-Management-System). A dedicated Supabase project is active at `https://kmbzujdhxmvwugoyaklx.supabase.co`; its schema, scoped RLS policies, Auth token-hook function, runtime database role, indexes, fictional seed, and first Super Admin profile are installed. The security advisor reports no RLS-disabled public tables; leaked-password protection remains disabled. The frontend is publicly deployed at [smart-roster-management-system-ten.vercel.app](https://smart-roster-management-system-ten.vercel.app), and the current production bundle includes date-window roster reoptimization.
 
-The Render API service is provisioned at [smart-roster-api-xsch.onrender.com](https://smart-roster-api-xsch.onrender.com), but it is not healthy because its secret `DATABASE_URL` has not been set. The Supabase Auth claims hook and site/redirect URLs are configured. Production sign-in still needs a real Auth user linked to the seeded organization. Do not use local demo credentials on the public site. Exact next steps and test limits are in [docs/deployment.md](docs/deployment.md) and [docs/testing.md](docs/testing.md).
+The Render API is live at [smart-roster-api-xsch.onrender.com](https://smart-roster-api-xsch.onrender.com). Its `/health` endpoint confirms the Supabase database connection, `/openapi.json` includes the reoptimization route, and a production-origin CORS preflight succeeds. The first Super Admin invitation has been sent and its profile is linked to the seeded organization; the recipient must accept the invitation and set a password before sign-in can be verified. Do not use local demo credentials on the public site. Current evidence and limits are in [docs/deployment.md](docs/deployment.md) and [docs/testing.md](docs/testing.md).
 
 ## Features
 
@@ -46,7 +46,7 @@ flowchart LR
 | Optimization | Google OR-Tools CP-SAT |
 | Database | PostgreSQL; Supabase is the production target |
 | Authentication | Supabase Auth in production; password-hashed local demo login for local development |
-| Tests | Pytest, Vitest, React Testing Library, ESLint, Playwright smoke flow |
+| Tests and CI | Pytest, Vitest, React Testing Library, ESLint, Playwright smoke flow, GitHub Actions |
 | Hosting configuration | Render API blueprint and Vercel frontend configuration |
 
 ## Local setup
@@ -67,7 +67,9 @@ The local API uses PostgreSQL; it does not fall back to SQLite. The browser uses
 
 Set the API environment variables `DATABASE_URL`, `APP_ENV=production`, `AUTH_MODE=supabase`, `SUPABASE_URL`, `FRONTEND_ORIGINS`, and a high-entropy `SECRET_KEY`. Use the Supabase JWT signing keys/JWKS endpoint for asymmetric tokens. Keep the database credential and any Supabase secret keys on the API host. In Vercel set `VITE_API_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`.
 
-The dedicated Supabase project already has the schema, [RLS policies](database/rls.sql), trusted organization-claim hook function (enabled in Auth settings), FK indexes, and fictional demo seed. Create a production Auth user and profile, then verify auth, API, optimizer, and exports after deployment. See [docs/deployment.md](docs/deployment.md).
+The dedicated Supabase project has the schema, [RLS policies](database/rls.sql), trusted organization-claim hook function (enabled in Auth settings), FK indexes, and fictional demo seed. The first production Auth invite and profile link are in place; accept the invite to access the app. The API and database are live, while authenticated API operations and production roster generation still need a real-session verification. See [docs/deployment.md](docs/deployment.md).
+
+GitHub Actions runs backend compile/tests, frontend type/lint/unit/build checks, and a seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. The first hosted CI result should be checked on GitHub after the workflow push; local test results and live deployment checks are recorded separately in [docs/testing.md](docs/testing.md).
 
 ## API
 
@@ -114,17 +116,17 @@ The validator re-queries database records and checks persisted assignments indep
 5. **How are conflicting requirements or shortages handled?** The solver distinguishes infeasible and time-limited results. The draft validator names the missing coverage and available recommendations. Approval and publication reject unresolved mandatory findings.
 6. **Which parts are automated and which stay human-controlled?** Scheduling, coverage checks and workload calculations are automated. Managers review backups and edits; pod leads and operations managers approve; publication remains an explicit action.
 7. **What would change at twice the size?** Move generation to a durable job queue and worker, add partitioning/periodic retention for roster records, use indexed bulk candidate loading, cache configuration snapshots, and run optimization by independent pod or brand components where no cross-resource constraints exist.
-8. **What still needs production follow-through?** Configure Render's database URI, provision the first production Auth profile, then run PostgreSQL-backed API and live roster-generation checks. Dedicated calendar presentation and local incremental reoptimization remain product gaps documented below.
+8. **What would I improve with one additional week?** Complete authenticated production acceptance after the Super Admin accepts the invitation, exercise solver edge cases against the production-shaped PostgreSQL schema, add durable background scheduling jobs and progress reporting, and add process-level coverage heatmaps.
 
 ## Assumptions and current limitations
 
 - Brand and process weekly operating days are the current schedule controls. Date exceptions are modeled; organization-level calendar tables are included but not yet the authoritative resolver for every API path.
 - A coverage rule without an explicit shift uses the brand-process default shift. One binary assignment covers one process requirement at a time.
 - A roster task runs synchronously with a configurable solver time limit. A durable background worker and progress polling are not installed yet.
-- Change-impact revalidation identifies affected draft versions when availability changes, and managers can compare saved versions. A safe optimizer mode that locks unaffected assignments while reoptimizing only affected dates is not implemented. The five roster scopes use a filterable assignment table and an interactive monthly calendar with date navigation, shift/status filters, assignment details, and conflict, holiday, leave, and weekly-off indicators. Per-process coverage heatmaps are not implemented.
-- Local demo authentication uses hashed passwords and signed development tokens. Production sign-in is configured to use Supabase Auth, but no production user profile has been provisioned and sign-in has not been tested.
-- `database/rls.sql` expects a trusted `organization_id` claim. The project-specific Auth hook function is enabled in Auth settings; a production profile must still be provisioned.
-- The frontend URL is public, but production login and API workflows remain blocked until the API database secret and Supabase Auth settings/user are configured. The submission email keeps a LinkedIn placeholder rather than inventing a profile URL.
+- Change-impact revalidation identifies affected draft versions when availability changes, and managers can compare saved versions. Date-window reoptimization is implemented: it creates a new version, preserves assignments outside the selected dates, includes those assignments in rest and weekly-hour constraints, and offers a full-month fallback. The five roster scopes use a filterable assignment table and an interactive monthly calendar with date navigation, shift/status filters, assignment details, and conflict, holiday, leave, and weekly-off indicators. Per-process coverage heatmaps are not implemented.
+- Local demo authentication uses hashed passwords and signed development tokens. Production sign-in uses Supabase Auth. The first Super Admin profile is provisioned, but the invitation must be accepted and a password set before authenticated workflows can be verified.
+- `database/rls.sql` expects a trusted `organization_id` claim. The project-specific Auth hook is enabled and the first Super Admin profile is linked to the sample organization.
+- Live API health, database connectivity, OpenAPI route presence, CORS preflight, Vercel site response, and the deployed reoptimization UI have been verified. Authenticated production workflows remain pending invitation acceptance. The submission email keeps a LinkedIn placeholder rather than inventing a profile URL.
 
 ## Documentation
 
