@@ -4,12 +4,12 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Repository `main` is at `3d5763f`; latest application code is `8a4c302` (`feat: add scoped roster reoptimization`). Hosted CI passed for the repository head. |
-| Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor now reports no RLS-disabled tables; leaked-password protection remains disabled. |
-| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Production deployment `dpl_MMVUvU2RvK5sTMbnuKsUUWsSncAK` is `READY` for source `8a4c302`; site and bundle return HTTP 200 and include scoped reoptimization. |
-| API | [Render API](https://smart-roster-api-xsch.onrender.com) | `LIVE`; `/health` reports the database connected and OpenAPI includes the reoptimization route. |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Latest application code is `f1a74d8` (`feat: report backend revision in health check`). [Hosted CI run 47601929576](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47601929576) passed all three jobs. |
+| Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled; the last verified security advisor had no RLS-disabled public tables. The user confirmed the final manual Auth security action, but this session cannot read the Supabase billing/Auth setting back. |
+| Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | HTTP 200. Vercel reports the deployment for `f1a74d8` completed successfully: [deployment details](https://vercel.com/suman7998s-projects/smart-roster-management-system/EyZJN332RNifRbPHV52XdNeqLxP8). |
+| API | [Render API](https://smart-roster-api-xsch.onrender.com) | HTTP 200 and PostgreSQL connected. Its `/health` response still lacks the `revision` field added in `f1a74d8`, so the latest backend deployment is not yet confirmed live. See the Render deployment step below. |
 
-The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The production UI and API are deployed. The first Super Admin invitation has been sent and its Auth identity linked to the sample organization; the recipient must accept the invite and set a password before signing in. Supabase currently shows the organization on Free. Its built-in leaked-password check requires Pro or above, which starts at $25/month for the organization before usage and taxes; that recurring upgrade has not been approved. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security) and [current plan pricing](https://supabase.com/pricing).
+The dedicated Supabase project was confirmed at $0/month and the Render service is on its free plan. The first Super Admin invitation was issued and its Auth identity linked to the sample organization. A production sign-in has not been exercised with a real session. Leaked-password protection requires Supabase Pro or above, which starts at $25/month for the organization before usage and taxes; the project was last independently observed on Free with the protection disabled. The user later confirmed the manual security action, but this session has no Supabase admin connection to verify the final billing and setting state. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security) and [current plan pricing](https://supabase.com/pricing).
 
 ## Supabase Auth settings
 
@@ -48,13 +48,13 @@ on conflict (id) do update set
   active = true;
 ```
 
-Then sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. Authenticated workflows have not yet been verified because the invite recipient has not accepted the invitation and set a password.
+Then sign in through the public site and verify `/api/auth/me`, dashboard data, directories, roster generation, validation, exports and approval actions. Authenticated workflows still need a real production session for acceptance testing; no password is stored in this repository or this report.
 
 ## Render API
 
 Render service: `smart-roster-api-xsch.onrender.com` (`srv-dca4m76k1f9s738p1o60`), workspace `Suman`, branch `main`, root directory `backend`, free instance, automatic deploy on push. Configuration is in `backend/render.yaml`. Keep `AUTH_MODE=supabase`; local demo login is for development only. Do not set a legacy JWT secret: API verification uses Supabase JWKS.
 
-Production verification passed: `/health` returned `{"status":"ok","database":"connected","environment":"production"}`, `/openapi.json` included `/api/rosters/{roster_id}/reoptimize`, and a browser CORS preflight from the production Vercel origin returned the allowed origin.
+Production verification returned HTTP 200 from `/health` and `/openapi.json`; the API reports a connected database and includes `/api/rosters/{roster_id}/reoptimize`. A CORS preflight from the production Vercel origin succeeded. The current health response does not include `revision`, even though source commit `f1a74d8` adds it. The Render API key is unavailable in this environment (the Render management API returned 401), so trigger **Manual Deploy → Deploy latest commit** for `main` in the approved `Suman` workspace. Once the new health response appears, match its `revision` value to the currently deployed commit (at least `f1a74d82305d`) before treating the scoped-validator fix as live.
 
 Check:
 
@@ -72,7 +72,7 @@ Vercel project `smart-roster-management-system` serves the [public site](https:/
 - `VITE_SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`
 - `VITE_SUPABASE_ANON_KEY` set to the Supabase publishable/anon key.
 
-Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. Vercel now visibly shows `Suman7998/Smart-Roster-Management-System` as the connected Git repository. The current production deployment still serves application commit `8a4c302`; verify a subsequent push creates a fresh production deployment before treating automatic deployment as end-to-end confirmed.
+Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. Vercel is connected to `Suman7998/Smart-Roster-Management-System`; a push to `main` produced a successful deployment for `f1a74d8` and the public alias returns HTTP 200.
 
 ## Local setup
 
