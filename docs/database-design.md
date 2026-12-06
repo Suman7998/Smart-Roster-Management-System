@@ -1,6 +1,6 @@
 # Database design
 
-The schema uses UUID primary keys and PostgreSQL foreign keys. Organization rows own core resources. Employee/brand/process many-to-many assignments are normalized through `employee_assignments` and `brand_processes`. Roster assignments are versioned so publication history remains addressable. The initial Alembic migration adopts a complete pre-created SQL schema and fails closed if an existing schema is missing model tables.
+The schema uses UUID primary keys and PostgreSQL foreign keys. Organization rows own core resources. Employee/brand/process many-to-many assignments are normalized through `employee_assignments` and `brand_processes`. Roster assignments are versioned so publication history remains addressable. Each version stores its selected brand and pod scope in the validation JSON metadata; the validator checks the same workload the solver generated without requiring a production schema change. The initial Alembic migration adopts a complete pre-created SQL schema and fails closed if an existing schema is missing model tables.
 
 | Entity group | Tables |
 | --- | --- |

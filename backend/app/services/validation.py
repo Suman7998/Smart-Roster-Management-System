@@ -41,10 +41,25 @@ def validate_version(db: Session, version_id: str) -> dict:
     roster = db.get(Roster, version.roster_id)
     if not roster:
         raise ValueError("Parent roster was not found")
+    scope = version.scope or {}
+    scoped_brand_ids = set(scope.get("brand_ids") or [])
+    scoped_pod_ids = set(scope.get("pod_ids") or [])
     assignments = list(db.scalars(select(RosterAssignment).where(RosterAssignment.roster_version_id == version_id)))
     employees = {e.id: e for e in db.scalars(select(Employee).where(Employee.organization_id == roster.organization_id))}
     relations = {bp.id: bp for bp in db.scalars(select(BrandProcess).join(Brand).where(Brand.organization_id == roster.organization_id))}
     brands = {b.id: b for b in db.scalars(select(Brand).where(Brand.organization_id == roster.organization_id))}
+    if scoped_brand_ids:
+        relations = {key: relation for key, relation in relations.items() if relation.brand_id in scoped_brand_ids}
+    if scoped_pod_ids:
+        scoped_employee_ids = {employee.id for employee in employees.values() if employee.pod_id in scoped_pod_ids}
+    else:
+        scoped_employee_ids = set(employees)
+    out_of_scope_assignments = [
+        assignment
+        for assignment in assignments
+        if (scoped_brand_ids and assignment.brand_process_id not in relations)
+        or (scoped_pod_ids and assignment.employee_id not in scoped_employee_ids)
+    ]
     processes = {p.id: p for p in db.scalars(select(Process).where(Process.organization_id == roster.organization_id))}
     shifts = {s.id: s for s in db.scalars(select(Shift).where(Shift.organization_id == roster.organization_id))}
     links = list(db.scalars(select(EmployeeAssignment).where(EmployeeAssignment.active.is_(True))))
@@ -58,6 +73,16 @@ def validate_version(db: Session, version_id: str) -> dict:
     leaves = [l for l in leaves if l.employee_id in employees]
     holiday_rows = list(db.scalars(select(PublicHoliday).where(PublicHoliday.organization_id == roster.organization_id, PublicHoliday.active.is_(True))))
     conflicts: list[dict] = []
+    for assignment in out_of_scope_assignments:
+        conflicts.append(_conflict(
+            "out_of_scope_assignment",
+            "error",
+            assignment.date,
+            "An assignment falls outside this roster version's saved brand or pod scope.",
+            assignment_id=assignment.id,
+            employee_id=assignment.employee_id,
+            brand_process_id=assignment.brand_process_id,
+        ))
     grouped_day = defaultdict(list)
     employee_spans = defaultdict(list)
     weekly_minutes = defaultdict(int)
@@ -148,10 +173,17 @@ def validate_version(db: Session, version_id: str) -> dict:
             exception = exceptions.get(day)
             if calendar_open(day, brand, relation, holiday_rows, exception):
                 required, _ = coverage_for_date(day, relation, reqs, exception)
-                actual = sum(1 for a in assignments if a.brand_process_id == relation.id and a.date == day)
+                actual = sum(
+                    1
+                    for a in assignments
+                    if a.brand_process_id == relation.id
+                    and a.date == day
+                    and a.employee_id in scoped_employee_ids
+                )
                 if actual < required:
                     missing = required - actual
-                    candidates = _recommendations(db, relation, day, employees, blocked_dates, leaves, links, assignments, version.id)
+                    scoped_employees = {key: value for key, value in employees.items() if key in scoped_employee_ids}
+                    candidates = _recommendations(db, relation, day, scoped_employees, blocked_dates, leaves, links, assignments, version.id)
                     conflicts.append(_conflict("coverage_gap", "critical", day, f"{brand.name} is short {missing} qualified staff member{'s' if missing != 1 else ''} for this process.", brand_id=brand.id, process_id=relation.process_id, required=required, actual=actual, missing=missing, recommendations=candidates))
             day += timedelta(days=1)
 

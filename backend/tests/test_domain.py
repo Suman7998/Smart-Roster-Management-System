@@ -14,6 +14,7 @@ from app.models import (
     EmployeeAssignment,
     EmployeeAvailability,
     Organization,
+    Pod,
     Process,
     PublicHoliday,
     Roster,
@@ -21,9 +22,25 @@ from app.models import (
     RosterVersion,
     Shift,
 )
+from app.schemas import RosterGenerateInput
 from app.services.calendars import calendar_open
+from app.services.scheduler import generate_month
 from app.services.time_utils import shift_minutes
 from app.services.validation import validate_version
+
+
+def test_replacing_validation_preserves_roster_generation_scope():
+    version = RosterVersion(roster_id="roster-id", version_number=1, solver_status="FEASIBLE")
+    version.scope = {"brand_ids": ["brand-id"], "pod_ids": ["pod-id"]}
+
+    version.set_validation({"valid": True, "conflicts": []})
+
+    assert version.validation == {
+        "valid": True,
+        "conflicts": [],
+        "_meta": {"scope": {"brand_ids": ["brand-id"], "pod_ids": ["pod-id"]}},
+    }
+    assert version.scope == {"brand_ids": ["brand-id"], "pod_ids": ["pod-id"]}
 
 
 @pytest.fixture
@@ -84,3 +101,84 @@ def test_independent_validator_reports_gap_and_skilled_backup(db):
     assert gap["required"] == 1 and gap["actual"] == 0
     assert gap["recommendations"][0]["employee_name"] == "Backup worker"
     assert gap["recommendations"][0]["requires_assignment"] is True
+
+
+def test_validator_limits_coverage_gaps_to_saved_roster_brand_scope(db):
+    org = Organization(name="Scoped validation organization")
+    db.add(org)
+    db.flush()
+    selected_brand = Brand(organization_id=org.id, code="SCOPE-A", name="Selected brand", calendar_days=[0])
+    other_brand = Brand(organization_id=org.id, code="SCOPE-B", name="Other brand", calendar_days=[0])
+    process = Process(organization_id=org.id, code="SCOPE-P", name="Support", required_skills=[])
+    db.add_all([selected_brand, other_brand, process])
+    db.flush()
+    selected_relation = BrandProcess(brand_id=selected_brand.id, process_id=process.id)
+    other_relation = BrandProcess(brand_id=other_brand.id, process_id=process.id)
+    db.add_all([selected_relation, other_relation])
+    db.flush()
+    db.add_all([
+        CoverageRequirement(brand_process_id=selected_relation.id, min_staff=1),
+        CoverageRequirement(brand_process_id=other_relation.id, min_staff=1),
+    ])
+    roster = Roster(organization_id=org.id, name="Selected brand only", year=2027, month=1)
+    db.add(roster)
+    db.flush()
+    version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="INFEASIBLE")
+    version.scope = {"brand_ids": [selected_brand.id], "pod_ids": []}
+    db.add(version)
+    db.flush()
+
+    result = validate_version(db, version.id)
+
+    gaps = [item for item in result["conflicts"] if item["type"] == "coverage_gap"]
+    assert gaps
+    assert {item["brand_id"] for item in gaps} == {selected_brand.id}
+
+
+def test_cpsat_generation_and_validator_share_the_saved_brand_scope(db):
+    org = Organization(name="Scoped solver organization")
+    db.add(org)
+    db.flush()
+    pod = Pod(organization_id=org.id, code="SCOPE-POD", name="Scoped pod")
+    selected_brand = Brand(organization_id=org.id, code="SOLVER-A", name="Selected brand", calendar_days=[0, 1, 2, 3, 4])
+    other_brand = Brand(organization_id=org.id, code="SOLVER-B", name="Unselected brand", calendar_days=[0, 1, 2, 3, 4])
+    process = Process(organization_id=org.id, code="SOLVER-P", name="Support", required_skills=[])
+    shift = Shift(organization_id=org.id, code="SOLVER-S", name="Day", start_time=time(9), end_time=time(17), break_minutes=60)
+    db.add_all([pod, selected_brand, other_brand, process, shift])
+    db.flush()
+
+    employee = Employee(
+        organization_id=org.id,
+        employee_code="SOLVER-E",
+        full_name="Roster Employee",
+        email="solver@example.test",
+        pod_id=pod.id,
+        weekly_off_days=[5, 6],
+        preferred_off_days=[],
+        preferred_shift_ids=[],
+        skills=[],
+    )
+    selected_relation = BrandProcess(brand_id=selected_brand.id, process_id=process.id, default_shift_id=shift.id)
+    other_relation = BrandProcess(brand_id=other_brand.id, process_id=process.id, default_shift_id=shift.id)
+    db.add_all([employee, selected_relation, other_relation])
+    db.flush()
+    db.add_all([
+        EmployeeAssignment(employee_id=employee.id, brand_process_id=selected_relation.id, effective_start=date(2020, 1, 1), allocation_percent=100),
+        CoverageRequirement(brand_process_id=selected_relation.id, min_staff=1, shift_id=shift.id),
+        CoverageRequirement(brand_process_id=other_relation.id, min_staff=1, shift_id=shift.id),
+    ])
+    db.flush()
+
+    result = generate_month(
+        db,
+        org.id,
+        RosterGenerateInput(year=2027, month=1, brand_ids=[selected_brand.id], time_limit_seconds=5),
+    )
+
+    assert result["solver_status"] in {"OPTIMAL", "FEASIBLE"}
+    assert result["assignment_count"] > 0
+    assert result["validation"]["valid"] is True
+    assert not any(
+        conflict.get("brand_id") == other_brand.id
+        for conflict in result["validation"]["conflicts"]
+    )

@@ -14,6 +14,7 @@ from app.models import (
     EmployeeAssignment,
     EmployeeAvailability,
     LeaveRequest,
+    Pod,
     PublicHoliday,
     Roster,
     RosterAssignment,
@@ -69,6 +70,7 @@ def generate_month(
 
     version_number = (db.scalar(select(RosterVersion.version_number).where(RosterVersion.roster_id == roster.id).order_by(RosterVersion.version_number.desc()).limit(1)) or 0) + 1
     version = RosterVersion(roster_id=roster.id, version_number=version_number, solver_status="PENDING")
+    version.scope = {"brand_ids": sorted(brand_filter), "pod_ids": sorted(pod_filter)}
     db.add(version)
     db.flush()
 
@@ -98,6 +100,9 @@ def generate_month(
 
     employees = list(db.scalars(select(Employee).where(Employee.organization_id == organization_id, Employee.active.is_(True), Employee.status == "active")))
     if pod_filter:
+        known_pod_ids = set(db.scalars(select(Pod.id).where(Pod.organization_id == organization_id)))
+        if not pod_filter.issubset(known_pod_ids):
+            raise ValueError("The requested pod scope contains an unknown pod")
         employees = [e for e in employees if e.pod_id in pod_filter]
     employee_by_id = {e.id: e for e in employees}
     relations = list(db.scalars(select(BrandProcess).join(Brand, Brand.id == BrandProcess.brand_id).where(
@@ -109,6 +114,8 @@ def generate_month(
         relations = [bp for bp in relations if bp.brand_id in brand_filter]
     relation_by_id = {bp.id: bp for bp in relations}
     brands = {b.id: b for b in db.scalars(select(Brand).where(Brand.organization_id == organization_id))}
+    if brand_filter and not brand_filter.issubset(brands):
+        raise ValueError("The requested brand scope contains an unknown brand")
     shifts = {s.id: s for s in db.scalars(select(Shift).where(Shift.organization_id == organization_id, Shift.active.is_(True)))}
     assignments = list(db.scalars(select(EmployeeAssignment).where(
         EmployeeAssignment.active.is_(True),
@@ -303,7 +310,8 @@ def generate_month(
     version.generation_seconds = round(monotonic() - started, 3)
     db.flush()
     validation = validate_version(db, version.id)
-    version.validation = validation
+    version.set_validation(validation)
+    version.scope = {"brand_ids": sorted(brand_filter), "pod_ids": sorted(pod_filter)}
     db.commit()
 
     pending_warnings = [

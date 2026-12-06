@@ -266,6 +266,24 @@ class RosterVersion(Base):
     validation: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
+    @property
+    def scope(self) -> dict:
+        return (self.validation or {}).get("_meta", {}).get("scope", {})
+
+    @scope.setter
+    def scope(self, value: dict) -> None:
+        validation = dict(self.validation or {})
+        metadata = dict(validation.get("_meta", {}))
+        metadata["scope"] = value
+        validation["_meta"] = metadata
+        self.validation = validation
+
+    def set_validation(self, result: dict) -> None:
+        """Replace validation findings without losing persisted generation scope."""
+        scope = self.scope
+        self.validation = result
+        self.scope = scope
+
 
 class RosterAssignment(Base):
     __tablename__ = "roster_assignments"

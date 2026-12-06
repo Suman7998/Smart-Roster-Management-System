@@ -173,7 +173,7 @@ def _revalidate_affected_drafts(db: Session, organization_id: str, employee_id: 
         if roster.status == "published":
             db.add(Notification(organization_id=organization_id, kind="roster.impact", title="Published roster may be impacted", message=f"{reason} overlaps published roster {roster.name}. Review the next draft before changing the published record."))
             continue
-        version.validation = validate_version(db, version.id)
+        version.set_validation(validate_version(db, version.id))
         affected.append(version.id)
     if affected:
         db.add(Notification(organization_id=organization_id, kind="roster.revalidation", title="Roster validation refreshed", message=f"{reason} changed validation for {len(affected)} saved draft version(s)."))
@@ -1093,6 +1093,9 @@ def list_rosters(db: Session = Depends(get_db), user: UserProfile = Depends(curr
 def roster_generate(payload: RosterGenerateInput, db: Session = Depends(get_db), user: UserProfile = Depends(require_roles(*MANAGERS))):
     try:
         return generate_month(db, user.organization_id, payload, user.id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except Exception:
         db.rollback()
         raise
@@ -1113,6 +1116,8 @@ def roster_reoptimize(roster_id: str, payload: RosterReoptimizeInput, db: Sessio
         year=roster.year,
         month=roster.month,
         name=roster.name,
+        brand_ids=(base_version.scope or {}).get("brand_ids") or None,
+        pod_ids=(base_version.scope or {}).get("pod_ids") or None,
         time_limit_seconds=payload.time_limit_seconds,
     )
     try:
@@ -1136,6 +1141,9 @@ def roster_reoptimize(roster_id: str, payload: RosterReoptimizeInput, db: Sessio
             or not result.get("validation", {}).get("valid", False)
         )
         return result
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except Exception:
         db.rollback()
         raise
@@ -1254,7 +1262,7 @@ def roster_validate(roster_id: str, version_id: str, db: Session = Depends(get_d
     if not roster or roster.organization_id != user.organization_id or not version or version.roster_id != roster.id:
         raise HTTPException(404, "Roster version was not found")
     result = validate_version(db, version.id)
-    version.validation = result
+    version.set_validation(result)
     db.commit()
     return result
 
@@ -1275,6 +1283,13 @@ def edit_roster(roster_id: str, payload: RosterEditInput, db: Session = Depends(
         raise HTTPException(404, "Roster has no version to edit")
     relation = _scope_brand_process(db, user, payload.brand_process_id)
     employee = _scope_employee(db, user, payload.employee_id)
+    previous_scope = previous.scope or {}
+    scoped_brands = set(previous_scope.get("brand_ids") or [])
+    scoped_pods = set(previous_scope.get("pod_ids") or [])
+    if scoped_brands and relation.brand_id not in scoped_brands:
+        raise HTTPException(422, "The selected brand is outside this roster version's saved scope")
+    if scoped_pods and employee.pod_id not in scoped_pods:
+        raise HTTPException(422, "The selected employee is outside this roster version's saved scope")
     shift = db.get(Shift, payload.shift_id)
     if not shift or shift.organization_id != user.organization_id:
         raise HTTPException(400, "Shift is not part of this organization")
@@ -1295,6 +1310,7 @@ def edit_roster(roster_id: str, payload: RosterEditInput, db: Session = Depends(
             raise HTTPException(422, "Employee lacks one or more skills required by this process")
     number = previous.version_number + 1
     version = RosterVersion(roster_id=roster.id, version_number=number, solver_status="MANUAL")
+    version.scope = previous_scope
     db.add(version)
     db.flush()
     for old in db.scalars(select(RosterAssignment).where(RosterAssignment.roster_version_id == previous.id)):
@@ -1340,7 +1356,7 @@ def edit_roster(roster_id: str, payload: RosterEditInput, db: Session = Depends(
     else:
         raise HTTPException(422, "Action must be add, remove, or update")
     db.flush()
-    version.validation = validate_version(db, version.id)
+    version.set_validation(validate_version(db, version.id))
     _audit(db, user, "roster.version.edited", "roster_version", version.id, {"source_version": previous.id, "action": payload.action})
     db.commit()
     return {"version_id": version.id, "version_number": number, "validation": version.validation}
@@ -1353,7 +1369,7 @@ def submit_roster(roster_id: str, db: Session = Depends(get_db), user: UserProfi
         raise HTTPException(404, "Roster was not found")
     version = db.scalar(select(RosterVersion).where(RosterVersion.roster_id == roster.id).order_by(RosterVersion.version_number.desc()).limit(1))
     result = validate_version(db, version.id)
-    version.validation = result
+    version.set_validation(result)
     if not result["valid"]:
         db.commit()
         raise HTTPException(409, "Roster has unresolved mandatory violations and cannot be submitted")
@@ -1407,7 +1423,7 @@ def publish_roster(roster_id: str, db: Session = Depends(get_db), user: UserProf
         raise HTTPException(404, "Roster was not found")
     version = db.scalar(select(RosterVersion).where(RosterVersion.roster_id == roster.id).order_by(RosterVersion.version_number.desc()).limit(1))
     result = validate_version(db, version.id)
-    version.validation = result
+    version.set_validation(result)
     if not result["valid"]:
         db.commit()
         raise HTTPException(409, "Roster has unresolved mandatory violations and cannot be published")

@@ -152,6 +152,7 @@ def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, 
         db.add(roster)
         db.flush()
         base = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE")
+        base.scope = {"brand_ids": ["selected-brand"], "pod_ids": ["selected-pod"]}
         db.add(base)
         db.commit()
         roster_id, base_id = roster.id, base.id
@@ -163,6 +164,8 @@ def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, 
         invoked["organization_id"] = organization_id
         invoked["year"] = request.year
         invoked["month"] = request.month
+        invoked["brand_ids"] = request.brand_ids
+        invoked["pod_ids"] = request.pod_ids
         return {"version_id": "new-version", "version_number": 2, "solver_status": "INFEASIBLE", "preserved_assignment_count": 12}
 
     monkeypatch.setattr("app.main.generate_month", fake_generate_month)
@@ -176,6 +179,8 @@ def test_reoptimization_scopes_the_date_window_and_exposes_fallback(api_client, 
     assert invoked["baseline_version_id"] == base_id
     assert invoked["affected_start"] == date(2026, 12, 3)
     assert invoked["affected_end"] == date(2026, 12, 5)
+    assert invoked["brand_ids"] == ["selected-brand"]
+    assert invoked["pod_ids"] == ["selected-pod"]
     assert response.json()["full_month_fallback_available"] is True
     assert response.json()["reoptimization"]["preserved_assignment_count"] == 12
 
