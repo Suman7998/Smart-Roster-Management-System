@@ -56,6 +56,12 @@ I would focus in production hardening of calendar resolution and scheduling test
 
 I would also norm out skill and weekly-off data and I would also include employee-optional holiday shifts. Last but not least, I would rerun the end-to-end workflow in production after successfully recovering the Super Admin account, from roster generation, validation, to approval, publication, and export.
 
+## System Architecture
+<img width="1536" height="1024" alt="Smart Roster System Architecture Sketch" src="https://github.com/user-attachments/assets/799a9393-7865-4c4a-8a8d-060d43795831" />
+
+## Solution Overview
+<img width="1536" height="1024" alt="Smart Roster Management Flow" src="https://github.com/user-attachments/assets/2e73ede4-8479-473c-986b-fe694b87078d" />
+
 ## Current project state
 
 The application has a React/TypeScript frontend, FastAPI API, SQLAlchemy models and Alembic migrations, an OR-Tools CP-SAT scheduler, independent roster validation, Supabase JWT verification, local demo authentication, configuration and operations pages, RBAC, version comparison, CSV/XLSX/PDF exports, and responsive layouts.
