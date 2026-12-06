@@ -56,21 +56,6 @@ I would focus in production hardening of calendar resolution and scheduling test
 
 I would also norm out skill and weekly-off data and I would also include employee-optional holiday shifts. Last but not least, I would rerun the end-to-end workflow in production after successfully recovering the Super Admin account, from roster generation, validation, to approval, publication, and export.
 
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Database design](docs/database-design.md)
-- [Scheduling engine](docs/scheduling-engine.md)
-- [Testing](docs/testing.md)
-- [Deployment](docs/deployment.md)
-- [Assessment approach note](docs/approach-note.md)
-- [Demo script](docs/demo-script.md)
-- [Submission email draft](docs/submission-email.md)
-- [Database setup](database/README.md)
-- [UI screenshots](docs/screenshots/README.md)
-
-
 ## Current project state
 
 The application has a React/TypeScript frontend, FastAPI API, SQLAlchemy models and Alembic migrations, an OR-Tools CP-SAT scheduler, independent roster validation, Supabase JWT verification, local demo authentication, configuration and operations pages, RBAC, version comparison, CSV/XLSX/PDF exports, and responsive layouts.
