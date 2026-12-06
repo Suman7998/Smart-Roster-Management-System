@@ -31,14 +31,6 @@ type RosterVersionOption = { id: string; version_number: number; solver_status: 
 type ComparedAssignment = { employee: string | null; brand: string | null; process: string | null; date: string; shift: string | null }
 type RosterComparison = { summary: { added: number; removed: number; modified: number }; added: ComparedAssignment[]; removed: ComparedAssignment[]; modified: Array<{ before: ComparedAssignment; after: ComparedAssignment }> }
 
-function rosterBrandOptions(items: BrandProcessRecord[] | undefined): Item[] {
-  const brands = new Map<string, Item>()
-  for (const relation of items || []) {
-    if (relation.brand?.id) brands.set(relation.brand.id, { id: relation.brand.id, name: relation.brand.name })
-  }
-  return [...brands.values()]
-}
-
 const links = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
   { to: '/employees', label: 'Employees', icon: Users, group: 'Workspace' },
@@ -225,7 +217,7 @@ function AssignmentsPage() {
   const manager = ['super_admin', 'operations_manager'].includes(user?.role || '')
   const { data: assignments } = useQuery({ queryKey: ['assignments'], queryFn: () => api<AssignmentRecord[]>('/assignments') })
   const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
-  const { data: relations } = useQuery({ queryKey: ['bp'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
+  const { data: relations } = useQuery({ queryKey: ['brand-processes'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState({ employee_id: '', brand_process_id: '', allocation_percent: '100', effective_start: new Date().toISOString().slice(0, 10), effective_end: '', max_weekly_hours: '' })
   const [error, setError] = useState('')
@@ -240,15 +232,16 @@ function RosterPage() {
   const qc = useQueryClient()
   const { data: rosters } = useQuery({ queryKey: ['rosters'], queryFn: () => api<RosterRecord[]>('/rosters') })
   const { data: employees } = useQuery({ queryKey: ['employees-options'], queryFn: () => api<{ items: Item[] }>('/employees?limit=500') })
-  const { data: relations } = useQuery({ queryKey: ['bp'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
+  const { data: relations } = useQuery({ queryKey: ['brand-processes'], queryFn: () => api<BrandProcessRecord[]>('/brand-processes') })
   const { data: shifts } = useQuery({ queryKey: ['shifts'], queryFn: () => api<ShiftRecord[]>('/shifts') })
   const { data: leaves = [] } = useQuery({ queryKey: ['leaves'], queryFn: () => api<LeaveRecord[]>('/leaves') })
   const { data: holidays = [] } = useQuery({ queryKey: ['holidays'], queryFn: () => api<HolidayRecord[]>('/holidays') })
   const { data: pods } = useQuery({ queryKey: ['pods'], queryFn: () => api<Item[]>('/pods') })
   const { data: processes } = useQuery({ queryKey: ['processes'], queryFn: () => api<Item[]>('/processes') })
+  const { data: brands } = useQuery({ queryKey: ['brands'], queryFn: () => api<Item[]>('/brands') })
   const { user } = useAuth()
   const canManage = ['super_admin', 'operations_manager'].includes(user?.role || '')
-  const brandOptions = rosterBrandOptions(relations).map(brand => ({ id: brand.id, name: String(brand.name || 'Brand') }))
+  const brandOptions: Item[] = (brands || []).filter(brand => brand.active !== false).map(brand => ({ id: brand.id, name: String(brand.name || 'Brand') }))
   const [year, setYear] = useState(new Date().getFullYear())
   const [month, setMonth] = useState(new Date().getMonth() + 1)
   const [brandScope, setBrandScope] = useState<string[]>([])
@@ -323,7 +316,7 @@ function RosterPage() {
     } catch (x) { setError((x as Error).message) }
   }
   const exportRoster = async (format: 'csv' | 'xlsx' | 'pdf') => { if (roster) { const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000/api'}/rosters/${roster.id}/versions/${roster.version.id}/export.${format}`, { headers: { Authorization: `Bearer ${getToken() || ''}` } }); if (!response.ok) { setError('Export failed. Check your session and try again.'); return } const url = URL.createObjectURL(await response.blob()); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `roster-${roster.year}-${String(roster.month).padStart(2, '0')}.${format}`; anchor.click(); URL.revokeObjectURL(url) } }
-  const viewOptions = rosterView === 'pod' ? pods || [] : rosterView === 'brand' ? rosterBrandOptions(relations) : rosterView === 'process' ? processes || [] : rosterView === 'employee' ? employees?.items || [] : []
+  const viewOptions: Item[] = rosterView === 'pod' ? pods || [] : rosterView === 'brand' ? brandOptions : rosterView === 'process' ? processes || [] : rosterView === 'employee' ? employees?.items || [] : []
   const rows = (roster?.assignments || []).filter(x => {
     const scopeMatch = !viewId || rosterView === 'company'
       || (rosterView === 'pod' && x.pod?.id === viewId)
@@ -342,7 +335,7 @@ function RosterPage() {
     status: String(item.status || 'active'),
   }))
   return <><PageHeading eyebrow="MONTHLY PLANNING" title="Roster planner" subtitle="Generate a constrained schedule, inspect coverage gaps and revise a saved draft." action={roster && <div className="export-actions"><button className="btn btn-outline" onClick={() => void exportRoster('csv')}><Download size={15} /> CSV</button><button className="btn btn-outline" onClick={() => void exportRoster('xlsx')}>Excel</button><button className="btn btn-outline" onClick={() => void exportRoster('pdf')}>PDF</button></div>} />
-    {canManage && <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><RosterScopePicker brands={brandOptions} selectedIds={brandScope} onChange={setBrandScope} /><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>}
+    {canManage && <div className="card roster-builder"><div className="builder-copy"><div className="builder-icon"><CalendarDays size={20} /></div><div><div className="eyebrow">CP-SAT SCHEDULER</div><h3>Build a monthly roster</h3><p>Coverage is optimized against availability, skills, rest and weekly capacity.</p></div></div><div className="builder-controls"><label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2026, i, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label><label>Year<input type="number" value={year} onChange={e => setYear(Number(e.target.value))} /></label><RosterScopePicker brands={brandOptions.map(brand => ({ id: brand.id, name: String(brand.name || 'Brand') }))} selectedIds={brandScope} onChange={setBrandScope} /><button className="btn btn-primary" disabled={busy} onClick={() => void generate()}>{busy ? <span className="spinner" /> : <Activity size={16} />}{busy ? 'Optimizing…' : 'Generate roster'}</button></div></div>}
     {error && <div className="error-banner">{error}</div>}
     <RosterCalendar year={year} month={month} assignments={rows} conflicts={roster?.version.validation?.conflicts || []} employees={calendarEmployees} leaves={leaves} holidays={holidays} shifts={shifts || []} shiftFilter={shiftFilter} onShiftFilter={setShiftFilter} statusFilter={calendarStatus} onStatusFilter={setCalendarStatus} onPreviousMonth={() => navigateRosterMonth(-1)} onNextMonth={() => navigateRosterMonth(1)} hasRoster={Boolean(roster)} />
     {roster && canManage && <RosterReoptimizationPanel key={`${roster.id}-${roster.year}-${roster.month}`} rosterId={roster.id} baseVersionId={roster.version.id} year={roster.year} month={roster.month} onComplete={reloadRosterVersion} onFullMonthFallback={reoptimizeWholeMonth} />}
