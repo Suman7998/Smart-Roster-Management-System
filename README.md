@@ -2,6 +2,75 @@
 
 DataStraw Smart Roster is a full-stack workforce planning system for multi-brand operations teams. It stores operational data in PostgreSQL, authenticates users with Supabase Auth in production, and uses Google OR-Tools CP-SAT to build monthly schedules. Every saved solver result is checked by a separate coverage and conflict validator.
 
+## How I Approached the Problem
+
+1. How did you model employees, brands, processes, pods, and their relationships?
+
+I went with a relational PostgreSQL model that includes UUID identifiers and organization-scoped records. Employees are assigned to pods, pods to leads, processes to brands, with a brand-process relationship; and employee assignments link employees with the brands and processes they can work on. This helps employees to work on different brands and processes and to have several employees on a process.
+
+Roster versions, assignments, approvals, audit logs, leave & availability, shifts, holidays, and coverage rules are separated and related via foreign keys. There are now some skills and some weekday settings stored in compact JSON fields; I'd move these into dedicated tables if it gets larger.
+
+2. How does your system generate a roster and determine whether it satisfies the required constraints?
+
+The scheduler's solution is based on Google OR-Tools CP-SAT. It provides a decision variable for every eligible employee, brand, process, date and shift; and filters out employees who are inactive, unqualified, unavailable, on approved leave, outside of their assignment dates, or otherwise not eligible.
+
+Hard constraints provide required coverage, maximum staffing (if programmed), working hour limits, shift overlap prevention and minimum rests (if programmed). Then the aim is to balance paid working minutes and takes into account preferences and assignment continuity. Hard requirements are not mitigated in order to enhance preferences.
+
+Following the generation process, the saved assignments are checked by an independent validator, based on the rules. The result is displayed as OPTIMAL, FEASIBLE, INFEASIBLE, or some other solver status. Approval or publication is not possible due to critical validation problems.
+
+3. How did you handle the difference between single-resource brands and brands with multiple employees?
+
+Both have the same assignment and coverage model. A brand with a single resource has one eligible employee attached to its required processes and the scheduler assigns that employee to the process where they are available and have capacity. There may be multiple employees who are eligible for a multi-resource brand and they could be assigned to different processes, or they could be the same process.
+
+The scheduler takes into account each person's skills, availability, capacity, hours and other assignments. It avoids cross brand and cross process double booking.
+
+4. What happens when an employee manages all processes for a brand but is unavailable on a required working day?
+
+The unavailable employee is taken out of the pool of candidates for that date. The validator provides the details of the brand, processes, date, required coverage, and actual coverage. Qualified backup candidates also are suggested in the system, if any.
+
+The manager determines if a suggested backup will be used and makes the effective assignment. The manager can then reoptimize the affected date range. New schedule is saved as new version, validated independently and compared with previous one. If there is no valid staffing solution, the system does not present the schedule as a valid solution, but rather reports the gaps or an infeasible result.
+
+5. How does your system handle conflicting requirements or insufficient staffing?
+
+Hard and soft constraints are separated in the system. No preferences can override mandatory rules like eligibility, approved leave, required coverage or rest. Wherever possible, preferences (for shifts/days off) are optimised and reported separately if they are not met.
+
+Calendar and coverage rules are based on configured precedence, such as defined by process or by date. Holiday policies may shut down business, provide typical coverage, decrease coverage, or provide optional coverage.
+
+If the requirement for staffing cannot be fulfilled, the scheduler indicates INFEASIBLE or the validator indicates the particular lack of coverage and conflicts. It may recommend suitable substitutes, however a manager is still responsible to re-assignments or to review the new assignment request.
+
+6. Which parts did you automate, and which did you leave under human control? Why?
+
+Created automated data validation, eligibility checks, roster optimization, workload balancing, coverage and conflict validation, gap explanations, backup suggestions, version creation, reporting and exports. Longer jobs on the roster are persisted with a status that the UI can poll.
+
+The manual editing, backup options, requirement changes, approval, revision requests, and publication are all in the hands of the manager and pod lead. These decisions may impact staffing and commitments to clients, and the system offers evidence and checks in addition to leaving the final determination to an authorized person.
+
+7. If the company doubled its team and brand count, what would you change?
+
+The first thing I would do is shift from the current sequential, single process model to a distributed worker queue with job safety. In this way, API instances could scale without having to run the same scheduling job twice.
+
+I would also add pagination and server side filtering, add skills and weekly off rules to separate tables, and expand review of indexes and query plans. For more complex scheduling situations, I would time a solver for the scheduling problem, and divide the scheduling into well-defined jobs without giving up cross-brand hour/ rest/ double booking constraints. I would add the following: load tests, job monitoring and more obvious recovery of timed out / failed jobs!
+
+8. If you had one additional week, what would you improve first?
+
+I would focus in production hardening of calendar resolution and scheduling tests. The calendar model should be the definitive schedule of brands and processes, and the test suite should include greater sets of date exceptions, holidays, overnight shifts, time zones, leave, capacity and infeasible coverage.
+
+I would also norm out skill and weekly-off data and I would also include employee-optional holiday shifts. Last but not least, I would rerun the end-to-end workflow in production after successfully recovering the Super Admin account, from roster generation, validation, to approval, publication, and export.
+
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Database design](docs/database-design.md)
+- [Scheduling engine](docs/scheduling-engine.md)
+- [Testing](docs/testing.md)
+- [Deployment](docs/deployment.md)
+- [Assessment approach note](docs/approach-note.md)
+- [Demo script](docs/demo-script.md)
+- [Submission email draft](docs/submission-email.md)
+- [Database setup](database/README.md)
+- [UI screenshots](docs/screenshots/README.md)
+
+
 ## Current project state
 
 The application has a React/TypeScript frontend, FastAPI API, SQLAlchemy models and Alembic migrations, an OR-Tools CP-SAT scheduler, independent roster validation, Supabase JWT verification, local demo authentication, configuration and operations pages, RBAC, version comparison, CSV/XLSX/PDF exports, and responsive layouts.
