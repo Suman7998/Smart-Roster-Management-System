@@ -4,12 +4,12 @@
 
 | Component | Resource | State |
 | --- | --- | --- |
-| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Latest application source is pushed to `main` at `8a4c302` (`feat: add scoped roster reoptimization`). |
+| Source | [GitHub repository](https://github.com/Suman7998/Smart-Roster-Management-System) | Repository `main` is at `3d5763f`; latest application code is `8a4c302` (`feat: add scoped roster reoptimization`). Hosted CI passed for the repository head. |
 | Database and Auth | [Supabase project](https://supabase.com/dashboard/project/kmbzujdhxmvwugoyaklx) (`ap-south-1`, Mumbai) | Active. Schema, RLS, demo seed, `roster_api` runtime role and `public.custom_access_token_hook` are installed. Hook is enabled. Security advisor now reports no RLS-disabled tables; leaked-password protection remains disabled. |
 | Frontend | [Live Vercel site](https://smart-roster-management-system-ten.vercel.app) | Production deployment `dpl_MMVUvU2RvK5sTMbnuKsUUWsSncAK` is `READY` for source `8a4c302`; site and bundle return HTTP 200 and include scoped reoptimization. |
 | API | [Render API](https://smart-roster-api-xsch.onrender.com) | `LIVE`; `/health` reports the database connected and OpenAPI includes the reoptimization route. |
 
-The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The production UI and API are deployed. The first Super Admin invitation has been sent and its Auth identity linked to the sample organization; the recipient must accept the invite and set a password before signing in.
+The dedicated Supabase project was confirmed at $0/month. The Render service is on its free plan. The production UI and API are deployed. The first Super Admin invitation has been sent and its Auth identity linked to the sample organization; the recipient must accept the invite and set a password before signing in. Supabase currently shows the organization on Free. Its built-in leaked-password check requires Pro or above, which starts at $25/month for the organization before usage and taxes; that recurring upgrade has not been approved. See [Supabase Auth password security](https://supabase.com/docs/guides/auth/password-security) and [current plan pricing](https://supabase.com/pricing).
 
 ## Supabase Auth settings
 
@@ -72,7 +72,7 @@ Vercel project `smart-roster-management-system` serves the [public site](https:/
 - `VITE_SUPABASE_URL=https://kmbzujdhxmvwugoyaklx.supabase.co`
 - `VITE_SUPABASE_ANON_KEY` set to the Supabase publishable/anon key.
 
-Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. The latest frontend source is deployed. Vercel's GitHub account connection was unavailable to the deployment API, so this deployment was created directly from the pushed frontend files. Reconnect the GitHub integration to restore automatic Vercel deploys on future pushes.
+Only the publishable key belongs in the browser. Never put the database URI, Supabase service-role key, or backend `SECRET_KEY` in a `VITE_` variable. Vercel now visibly shows `Suman7998/Smart-Roster-Management-System` as the connected Git repository. The current production deployment still serves application commit `8a4c302`; verify a subsequent push creates a fresh production deployment before treating automatic deployment as end-to-end confirmed.
 
 ## Local setup
 

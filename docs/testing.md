@@ -16,6 +16,7 @@
 | Live frontend deployment | Passed | Vercel production deployment `dpl_MMVUvU2RvK5sTMbnuKsUUWsSncAK` for source `8a4c302` is `READY`; the primary URL and JavaScript bundle return HTTP 200. The bundle includes date-window reoptimization. |
 | Render API deployment / health | Passed | Render deployment `dep-dcabs53m8hqs73atjjvg` is `LIVE`. `/health` returned `{"status":"ok","database":"connected","environment":"production"}`; `/openapi.json` includes the date-window reoptimization endpoint. |
 | Production CORS/API routing | Passed | An OPTIONS preflight from the production Vercel origin returned HTTP 200 and the expected `Access-Control-Allow-Origin`. |
+| Hosted GitHub Actions CI | Passed | [Run 47598855885](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47598855885) completed successfully for commit `3d5763fd67b53300194a4d9fecd2d451081f41aa`; backend, frontend and PostgreSQL-backed Playwright jobs passed. |
 | Production Supabase login/API | Pending account action | The first Super Admin Auth invitation was issued and its profile linked to the seeded organization. The recipient must accept the invitation and set a password; authenticated routes have not been verified with a real session. |
 | Live CP-SAT roster generation | Not verified in production | Existing tests cover API request and fallback behavior, but no live production solver run has been performed. The production acceptance flow requires the Super Admin invitation to be accepted first. |
 
@@ -46,7 +47,7 @@ The E2E configuration starts the API and Vite server and defaults to a local Pos
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs the backend checks, frontend type/lint/unit/build checks, and the seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. The workflow is configured in the repository, but its hosted result has not yet been observed in this session. Treat a green GitHub Actions run as a separate verification signal from the local test results above.
+`.github/workflows/ci.yml` runs the backend checks, frontend type/lint/unit/build checks, and the seeded PostgreSQL-backed Playwright smoke flow for pushes to `main` and pull requests. The hosted run on commit `3d5763fd67b53300194a4d9fecd2d451081f41aa` passed: [GitHub Actions run 47598855885](https://github.com/Suman7998/Smart-Roster-Management-System/actions/runs/47598855885).
 
 ## Coverage limits
 
