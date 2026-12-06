@@ -1,5 +1,6 @@
 import csv
 import io
+import os
 from datetime import date, datetime, time, timezone
 
 import bcrypt
@@ -183,7 +184,13 @@ def _revalidate_affected_drafts(db: Session, organization_id: str, employee_id: 
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected", "environment": settings.app_env}
+    revision = os.getenv("RENDER_GIT_COMMIT")
+    return {
+        "status": "ok",
+        "database": "connected",
+        "environment": settings.app_env,
+        "revision": revision[:12] if revision else None,
+    }
 
 
 @app.post("/api/auth/login")

@@ -54,6 +54,21 @@ def api_client() -> Generator[tuple[TestClient, str], None, None]:
     engine.dispose()
 
 
+def test_health_reports_render_source_revision(api_client, monkeypatch):
+    client, _ = api_client
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "ec78402d971c965b3bc0265eb68383dc202aecce")
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "database": "connected",
+        "environment": "development",
+        "revision": "ec78402d971c",
+    }
+
+
 def test_health_and_authenticated_dashboard(api_client):
     client, token = api_client
     health = client.get("/health")
