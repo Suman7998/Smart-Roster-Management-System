@@ -148,6 +148,14 @@ def test_create_pod_validates_employee_lead_and_duplicate_code(api_client):
     assert created.status_code == 200, created.text
     assert created.json()["lead_employee_id"] == lead_id
 
+    invalid_update = client.patch(f"/api/pods/{created.json()['id']}", headers=headers, json={"values": {"lead_employee_id": "POD-LEAD"}})
+    assert invalid_update.status_code == 422
+    assert invalid_update.json()["detail"] == "Choose the pod lead from the employee list"
+
+    cleared_lead = client.patch(f"/api/pods/{created.json()['id']}", headers=headers, json={"values": {"lead_employee_id": ""}})
+    assert cleared_lead.status_code == 200, cleared_lead.text
+    assert cleared_lead.json()["lead_employee_id"] is None
+
     invalid_lead = client.post("/api/pods", headers=headers, json={"code": "POD-INVALID", "name": "Invalid lead", "lead_employee_id": "POD-LEAD"})
     assert invalid_lead.status_code == 422
     assert invalid_lead.json()["detail"] == "Choose the pod lead from the employee list"

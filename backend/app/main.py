@@ -604,10 +604,22 @@ def update_pod(pod_id: str, payload: GenericUpdate, db: Session = Depends(get_db
     pod = db.get(Pod, pod_id)
     if not pod or pod.organization_id != user.organization_id:
         raise HTTPException(404, "Pod was not found")
-    if payload.values.get("lead_employee_id"):
-        _scope_employee(db, user, payload.values["lead_employee_id"])
-    _apply_updates(pod, payload.values, {"name", "lead_employee_id", "active"})
-    _audit(db, user, "pod.updated", "pod", pod.id, payload.values)
+    updates = dict(payload.values)
+    if "lead_employee_id" in updates:
+        raw_lead_id = updates["lead_employee_id"]
+        if raw_lead_id in (None, ""):
+            updates["lead_employee_id"] = None
+        else:
+            try:
+                lead_employee_id = str(uuid.UUID(str(raw_lead_id)))
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise HTTPException(422, "Choose the pod lead from the employee list") from exc
+            lead = _scope_employee(db, user, lead_employee_id)
+            if not lead.active or lead.status != "active":
+                raise HTTPException(422, "The pod lead must be an active employee")
+            updates["lead_employee_id"] = lead_employee_id
+    _apply_updates(pod, updates, {"name", "lead_employee_id", "active"})
+    _audit(db, user, "pod.updated", "pod", pod.id, updates)
     db.commit()
     db.refresh(pod)
     return _dict(pod)
