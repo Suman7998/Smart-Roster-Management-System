@@ -1,7 +1,8 @@
 import csv
 import io
 import os
-from datetime import date, datetime, time, timezone
+from calendar import monthrange
+from datetime import date, datetime, time, timedelta, timezone
 
 import bcrypt
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
@@ -57,6 +58,7 @@ from app.schemas import (
     UserProfileInput,
 )
 from app.services.scheduler import generate_month
+from app.services.calendars import calendar_open, coverage_for_date
 from app.services.validation import validate_version
 
 app = FastAPI(title=settings.app_name, version="1.0.0", description="Constraint-optimized workforce scheduling API")
@@ -1574,6 +1576,131 @@ def workload_report(year: int, month: int, db: Session = Depends(get_db), user: 
         row["assignments"] += 1
         row["hours"] += shift.duration_hours
     return sorted(totals.values(), key=lambda r: r["hours"], reverse=True)
+
+
+@app.get("/api/reports/coverage")
+def coverage_report(
+    year: int = Query(ge=2000, le=2200),
+    month: int = Query(ge=1, le=12),
+    db: Session = Depends(get_db),
+    user: UserProfile = Depends(current_user),
+):
+    """Return daily required and assigned staffing for each visible brand/process."""
+    rosters = db.scalars(
+        select(Roster)
+        .where(Roster.organization_id == user.organization_id, Roster.year == year, Roster.month == month)
+        .order_by(Roster.created_at.desc())
+    )
+    selected = None
+    for roster in rosters:
+        versions = db.scalars(
+            select(RosterVersion)
+            .where(RosterVersion.roster_id == roster.id)
+            .order_by(RosterVersion.version_number.desc())
+        )
+        version = next((candidate for candidate in versions if _roster_accessible(db, user, roster, candidate.id)), None)
+        if version:
+            selected = (roster, version)
+            break
+    if not selected:
+        return None
+
+    roster, version = selected
+    scope = version.scope or {}
+    scoped_brand_ids = set(scope.get("brand_ids") or [])
+    scoped_pod_ids = set(scope.get("pod_ids") or [])
+    visible_employee_ids = _visible_employee_ids(db, user)
+    scoped_employee_ids = set(visible_employee_ids) if visible_employee_ids is not None else None
+    if scoped_pod_ids:
+        pod_employee_ids = set(db.scalars(select(Employee.id).where(
+            Employee.organization_id == user.organization_id,
+            Employee.pod_id.in_(scoped_pod_ids),
+        )))
+        scoped_employee_ids = pod_employee_ids if scoped_employee_ids is None else scoped_employee_ids & pod_employee_ids
+
+    assignment_query = select(RosterAssignment).where(RosterAssignment.roster_version_id == version.id)
+    if scoped_employee_ids is not None:
+        assignment_query = assignment_query.where(RosterAssignment.employee_id.in_(scoped_employee_ids)) if scoped_employee_ids else assignment_query.where(False)
+    assignments = list(db.scalars(assignment_query))
+    counts = {}
+    for assignment in assignments:
+        key = (assignment.brand_process_id, assignment.date)
+        counts[key] = counts.get(key, 0) + 1
+
+    relation_query = select(BrandProcess, Brand, Process).join(Brand, Brand.id == BrandProcess.brand_id).join(Process, Process.id == BrandProcess.process_id).where(
+        Brand.organization_id == user.organization_id,
+        Brand.active.is_(True),
+        BrandProcess.active.is_(True),
+        Process.active.is_(True),
+    )
+    if scoped_brand_ids:
+        relation_query = relation_query.where(Brand.id.in_(scoped_brand_ids))
+    # Employee and pod-lead views are limited to processes represented by their visible assignments.
+    if user.role not in READ_ALL_ROLES:
+        visible_relation_ids = {assignment.brand_process_id for assignment in assignments}
+        relation_query = relation_query.where(BrandProcess.id.in_(visible_relation_ids)) if visible_relation_ids else relation_query.where(False)
+    relation_rows = list(db.execute(relation_query))
+    if not relation_rows:
+        return {
+            "roster": {"id": roster.id, "name": roster.name, "status": roster.status, "version_number": version.version_number, "solver_status": version.solver_status, "validation": version.validation},
+            "year": year,
+            "month": month,
+            "days_in_month": monthrange(year, month)[1],
+            "rows": [],
+        }
+
+    relation_ids = [relation.id for relation, _, _ in relation_rows]
+    requirements_by_relation = {}
+    for requirement in db.scalars(select(CoverageRequirement).where(CoverageRequirement.brand_process_id.in_(relation_ids))):
+        requirements_by_relation.setdefault(requirement.brand_process_id, []).append(requirement)
+    first_day = date(year, month, 1)
+    last_day = date(year, month, monthrange(year, month)[1])
+    exceptions = {
+        (item.brand_process_id, item.date): item
+        for item in db.scalars(select(CalendarException).where(
+            CalendarException.brand_process_id.in_(relation_ids),
+            CalendarException.date >= first_day,
+            CalendarException.date <= last_day,
+            CalendarException.approved.is_(True),
+        ))
+    }
+    holidays = list(db.scalars(select(PublicHoliday).where(
+        PublicHoliday.organization_id == user.organization_id,
+        PublicHoliday.active.is_(True),
+    )))
+
+    rows = []
+    for relation, brand, process in relation_rows:
+        cells = []
+        day = first_day
+        requirements = requirements_by_relation.get(relation.id, [])
+        while day <= last_day:
+            exception = exceptions.get((relation.id, day))
+            assigned = counts.get((relation.id, day), 0)
+            if calendar_open(day, brand, relation, holidays, exception):
+                required, _ = coverage_for_date(day, relation, requirements, exception)
+                status = "covered" if assigned >= required else "gap"
+            else:
+                required = 0
+                status = "over" if assigned else "closed"
+            cells.append({"day": day.day, "required": required, "assigned": assigned, "status": status})
+            day += timedelta(days=1)
+        rows.append({
+            "brand_id": brand.id,
+            "brand_name": brand.name,
+            "process_id": process.id,
+            "process_name": process.name,
+            "cells": cells,
+        })
+
+    rows.sort(key=lambda row: (row["brand_name"].casefold(), row["process_name"].casefold()))
+    return {
+        "roster": {"id": roster.id, "name": roster.name, "status": roster.status, "version_number": version.version_number, "solver_status": version.solver_status, "validation": version.validation},
+        "year": year,
+        "month": month,
+        "days_in_month": monthrange(year, month)[1],
+        "rows": rows,
+    }
 
 
 @app.exception_handler(IntegrityError)

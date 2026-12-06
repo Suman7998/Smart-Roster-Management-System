@@ -13,6 +13,7 @@ from app.main import app
 from app.models import (
     Brand,
     BrandProcess,
+    CoverageRequirement,
     Employee,
     EmployeeAssignment,
     Organization,
@@ -79,6 +80,44 @@ def test_health_and_authenticated_dashboard(api_client):
     assert response.status_code == 200
     assert response.json()["employees"] == 0
     assert response.json()["brands"] == 0
+
+
+def test_coverage_report_returns_per_process_daily_heatmap(api_client):
+    client, token = api_client
+    with app.state.test_session_factory() as db:
+        org = db.query(Organization).one()
+        employee = Employee(organization_id=org.id, employee_code="HEAT-1", full_name="Heatmap Employee", email="heatmap@example.test", weekly_off_days=[])
+        brand = Brand(organization_id=org.id, code="HEAT-B", name="Heatmap Brand", calendar_days=list(range(7)), holiday_policy="open")
+        process = Process(organization_id=org.id, code="HEAT-P", name="Heatmap Process")
+        shift = Shift(organization_id=org.id, code="HEAT-S", name="Heatmap Day", start_time=time(9), end_time=time(17))
+        db.add_all([employee, brand, process, shift])
+        db.flush()
+        relation = BrandProcess(brand_id=brand.id, process_id=process.id, default_shift_id=shift.id, calendar_days=list(range(7)), holiday_policy="open")
+        roster = Roster(organization_id=org.id, name="Heatmap roster", year=2026, month=12, status="draft")
+        db.add_all([relation, roster])
+        db.flush()
+        version = RosterVersion(roster_id=roster.id, version_number=1, solver_status="FEASIBLE", validation={"valid": True, "critical_count": 0})
+        requirement = CoverageRequirement(brand_process_id=relation.id, min_staff=1)
+        db.add_all([version, requirement])
+        db.flush()
+        db.add(RosterAssignment(roster_version_id=version.id, employee_id=employee.id, brand_process_id=relation.id, date=date(2026, 12, 1), shift_id=shift.id))
+        db.commit()
+
+    response = client.get(
+        "/api/reports/coverage",
+        params={"year": 2026, "month": 12},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["days_in_month"] == 31
+    assert body["roster"]["solver_status"] == "FEASIBLE"
+    assert len(body["rows"]) == 1
+    assert body["rows"][0]["brand_name"] == "Heatmap Brand"
+    cells = {cell["day"]: cell for cell in body["rows"][0]["cells"]}
+    assert cells[1] == {"day": 1, "required": 1, "assigned": 1, "status": "covered"}
+    assert cells[2] == {"day": 2, "required": 1, "assigned": 0, "status": "gap"}
 
 
 def test_profile_route_resolves_signed_local_session(api_client):

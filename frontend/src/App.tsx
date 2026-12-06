@@ -11,6 +11,7 @@ import RosterReoptimizationPanel from './RosterReoptimizationPanel'
 import RosterScopePicker from './RosterScopePicker'
 import './roster-reoptimization.css'
 import './roster-scope.css'
+import './coverage-heatmap.css'
 
 type Dashboard = { employees: number; brands: number; processes: number; pods: number; pending_leaves: number; latest_roster: { id: string; version_id: string; status: string; validation: { critical_count: number } } | null }
 type Item = Record<string, unknown> & { id: string }
@@ -419,10 +420,34 @@ function HolidayPage() {
 }
 
 function ReportsPage() {
-  const month = new Date().getMonth() + 1
-  const year = new Date().getFullYear()
+  const currentDate = new Date()
+  const [month, setMonth] = useState(currentDate.getMonth() + 1)
+  const [year, setYear] = useState(currentDate.getFullYear())
   const { data } = useQuery({ queryKey: ['workload', year, month], queryFn: () => api<Array<{ employee_id: string; employee: string; assignments: number; hours: number }>>(`/reports/workload?year=${year}&month=${month}`) })
-  return <><PageHeading eyebrow="REPORTING & ANALYTICS" title="Workload report" subtitle="Review scheduled hours by employee for the latest saved monthly version." /><div className="card directory-card"><div className="directory-tools"><div><b>{data?.length ?? 0} employees with assignments</b><span>{new Date(year, month - 1).toLocaleString('en', { month: 'long', year: 'numeric' })}</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Assignments</th><th>Scheduled hours</th><th>Workload</th></tr></thead><tbody>{data?.map(x => <tr key={x.employee_id}><td><b>{x.employee}</b></td><td>{x.assignments}</td><td>{x.hours.toFixed(1)} h</td><td><div className="load-track"><div className="load-fill" style={{ width: `${Math.min(100, x.hours / 160 * 100)}%` }} /></div></td></tr>)}</tbody></table>{!data?.length && <div className="empty-state"><div className="empty-chart-icon"><Activity size={20} /></div><b>No workload to report</b><span>Generate a roster to calculate hours from saved assignments.</span><a className="btn btn-outline" href="/rosters">Open planner <ArrowUpRight size={14} /></a></div>}</div></div></>
+  const { data: coverage, error: coverageError, isLoading: coverageLoading } = useQuery({
+    queryKey: ['coverage-report', year, month],
+    queryFn: () => api<{ roster: { name: string; status: string; version_number: number; solver_status: string; validation: { valid?: boolean; critical_count?: number } }; days_in_month: number; rows: Array<{ brand_id: string; brand_name: string; process_id: string; process_name: string; cells: Array<{ day: number; required: number; assigned: number; status: 'covered' | 'gap' | 'closed' | 'over' }> }> } | null>(`/reports/coverage?year=${year}&month=${month}`),
+  })
+  const period = new Date(year, month - 1).toLocaleString('en', { month: 'long', year: 'numeric' })
+  const gaps = coverage?.rows.reduce((total, row) => total + row.cells.filter(cell => cell.status === 'gap' || cell.status === 'over').length, 0) ?? 0
+  return <>
+    <PageHeading eyebrow="REPORTING & ANALYTICS" title="Workload & coverage" subtitle="Review employee hours and daily staffing coverage for the latest saved roster version." />
+    <section className="card coverage-report-card" aria-label="Process coverage heatmap">
+      <div className="directory-tools coverage-report-tools">
+        <div><b>Daily coverage by brand and process</b><span>{coverage ? `${coverage.roster.name} · Version ${coverage.roster.version_number} · ${coverage.roster.solver_status}${gaps ? ` · ${gaps} days need review` : ' · No coverage gaps'}` : period}</span></div>
+        <div className="coverage-period-controls">
+          <label>Month<select aria-label="Report month" value={month} onChange={event => setMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2026, index, 1).toLocaleString('en', { month: 'long' })}</option>)}</select></label>
+          <label>Year<input aria-label="Report year" type="number" min="2000" max="2200" value={year} onChange={event => setYear(Number(event.target.value))} /></label>
+        </div>
+      </div>
+      {coverageError && <div className="error-banner">Unable to load coverage report: {coverageError.message}</div>}
+      {coverageLoading ? <div className="loading-row">Loading process coverage…</div> : coverage?.rows.length ? <>
+        <div className="coverage-legend" aria-label="Coverage legend"><span><i className="coverage-swatch covered" /> Covered</span><span><i className="coverage-swatch gap" /> Staffing gap</span><span><i className="coverage-swatch closed" /> Closed</span><span><i className="coverage-swatch over" /> Assigned while closed</span></div>
+        <div className="coverage-heatmap-scroll"><table className="coverage-heatmap"><thead><tr><th scope="col">Brand · process</th>{Array.from({ length: coverage.days_in_month }, (_, index) => <th key={index + 1} scope="col">{index + 1}</th>)}</tr></thead><tbody>{coverage.rows.map(row => <tr key={`${row.brand_id}:${row.process_id}`}><th scope="row"><span>{row.brand_name}</span><small>{row.process_name}</small></th>{row.cells.map(cell => <td key={cell.day} className={`coverage-cell coverage-${cell.status}`} title={`${row.brand_name} · ${row.process_name} · ${period} ${cell.day}: ${cell.assigned} assigned / ${cell.required} required`} aria-label={`${row.brand_name}, ${row.process_name}, day ${cell.day}: ${cell.assigned} assigned of ${cell.required} required, ${cell.status}`}><span>{cell.status === 'closed' ? '—' : `${cell.assigned}/${cell.required}`}</span></td>)}</tr>)}</tbody></table></div>
+      </> : <div className="empty-state"><div className="empty-chart-icon"><Activity size={20} /></div><b>{coverage ? 'No process coverage to report' : 'No roster available for this period'}</b><span>{coverage ? 'The latest saved roster has no visible active brand-process rows.' : 'Generate a roster to compare assigned staffing with coverage requirements.'}</span><a className="btn btn-outline" href="/rosters">Open planner <ArrowUpRight size={14} /></a></div>}
+    </section>
+    <div className="card directory-card workload-report-card"><div className="directory-tools"><div><b>{data?.length ?? 0} employees with assignments</b><span>{period}</span></div></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Employee</th><th>Assignments</th><th>Scheduled hours</th><th>Workload</th></tr></thead><tbody>{data?.map(x => <tr key={x.employee_id}><td><b>{x.employee}</b></td><td>{x.assignments}</td><td>{x.hours.toFixed(1)} h</td><td><div className="load-track"><div className="load-fill" style={{ width: `${Math.min(100, x.hours / 160 * 100)}%` }} /></div></td></tr>)}</tbody></table>{!data?.length && <div className="empty-inline">No workload for the selected month.</div>}</div></div>
+  </>
 }
 
 function App() {
